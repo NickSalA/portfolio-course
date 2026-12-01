@@ -31,7 +31,8 @@ export async function voidPointTransaction(formData: FormData) {
 			void_reason_input: reason,
 		},
 	);
-	if (error || !voided) {
+	if (error) redirect(`${path}&error=uncertain`);
+	if (!voided) {
 		console.error("Point void failed", { error, transactionId, voided });
 		redirect(`${path}${params.size ? "&" : "?"}error=transaction`);
 	}
@@ -84,7 +85,8 @@ export async function registerPointTransaction(formData: FormData) {
 			transaction_reason: reason || null,
 		},
 	);
-	if (error || !registered) {
+	if (error) redirect(`${path}&error=uncertain`);
+	if (!registered) {
 		console.error("Point registration failed", {
 			error,
 			authorizationId,

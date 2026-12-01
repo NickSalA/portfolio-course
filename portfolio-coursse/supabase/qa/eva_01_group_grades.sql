@@ -63,6 +63,8 @@ begin
   if (result.grade, result.revision) is distinct from (0::numeric, 1) then
     raise exception 'FAIL: first save did not return zero and revision one';
   end if;
+  select * into strict result from public.save_group_grade(course, evaluation, a1, 0.00, 0);
+  if result.revision <> 1 then raise exception 'FAIL: replay duplicated initial grade'; end if;
   begin
     perform public.save_group_grade(course, evaluation, a1, 20, 1, E'\t\n');
     raise exception 'FAIL: correction without reason accepted';
@@ -74,6 +76,14 @@ begin
   select * into strict result from public.save_group_grade(course, evaluation, a1, 20.00, 1, 'Corrected score');
   if result.revision <> 2 then raise exception 'FAIL: same value duplicated the correction'; end if;
 
+  begin
+    perform public.save_group_grade(course, evaluation, a1, 20, 1, 'Other reason');
+    raise exception 'FAIL: different correction reported as replay';
+  exception when serialization_failure then null; end;
+  begin
+    perform public.save_group_grade(course, evaluation, a1, 20, 0);
+    raise exception 'FAIL: stale initial save reported as replay';
+  exception when serialization_failure then null; end;
   begin
     perform public.save_group_grade(course, evaluation, a1, 18.25, 1, 'Stale correction');
     raise exception 'FAIL: stale revision overwrote the grade';

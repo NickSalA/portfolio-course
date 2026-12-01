@@ -56,14 +56,29 @@ export const STUDENT_GROUP_ERROR_MESSAGES: Record<
 	string
 > = {
 	"group-full": "Ese grupo acaba de llenarse. Elige otro con cupo disponible.",
-	"group-closed": "La ventana de selección de grupos está cerrada.",
-	"group-unavailable": "Ese grupo no está disponible para este curso.",
+	"group-closed": "La ventana de selección de grupos está cerrada. Consulta al docente si necesitas un cambio.",
+	"group-unavailable": "Ese grupo no está disponible para este curso. Revisa las opciones actualizadas.",
 	"enrollment-not-found":
 		"No encontramos tu matrícula activa en este curso. Recarga la página para verificar tu acceso.",
 	"not-authenticated":
 		"Tu sesión expiró. Vuelve a iniciar sesión para elegir un grupo.",
-	group: "No se pudo seleccionar ese grupo. Inténtalo nuevamente.",
+	group: "No pudimos confirmar la elección. Recarga la página y comprueba tu grupo actual antes de volver a elegir.",
 };
+
+export async function getSelectionFeedback(
+	save: () => Promise<{ ok: true; groupId: number } | { ok: false; code: GroupSelectionErrorCode; error: string }>,
+	groupId: number,
+	successMessage: string,
+) {
+	const uncertain = { kind: "uncertain", message: STUDENT_GROUP_ERROR_MESSAGES.group } as const;
+	try {
+		const result = await save();
+		if (!result.ok) return result.code === "group" ? uncertain : { kind: "error", message: result.error } as const;
+		return result.groupId === groupId ? { kind: "success", message: successMessage } as const : uncertain;
+	} catch {
+		return uncertain;
+	}
+}
 
 /**
  * Maps `select_course_group` PostgreSQL error messages to user-facing Spanish messages.

@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { selectStudentGroupAction } from "@/app/student/actions";
 import {
 	getGroupOptionViewModel,
+	getSelectionFeedback,
 	type GroupOptionViewModel,
 	type StudentGroupOption,
 	type StudentWindowState,
@@ -29,7 +30,7 @@ export function GroupSelectionList({
 }: Props) {
 	const [pendingGroupId, setPendingGroupId] = useState<number | null>(null);
 	const [feedback, setFeedback] = useState<{
-		kind: "success" | "error";
+		kind: "success" | "error" | "uncertain";
 		message: string;
 	} | null>(null);
 	const inFlightRef = useRef(false);
@@ -41,37 +42,21 @@ export function GroupSelectionList({
 		group: StudentGroupOption,
 		option: GroupOptionViewModel,
 	) {
-		if (inFlightRef.current || !option.canSelect) return;
+		if (inFlightRef.current || isRefreshing || feedback?.kind === "uncertain" || !option.canSelect) return;
 
 		inFlightRef.current = true;
 		setPendingGroupId(group.id);
 		setFeedback(null);
 
 		try {
-			const result = await selectStudentGroupAction(enrollmentId, group.id);
-			if (!result.ok) {
-				setFeedback({ kind: "error", message: result.error });
-				startTransition(() => {
-					router.refresh();
-				});
-				return;
-			}
-
-			const verb =
-				currentGroupId !== null ? "Te cambiaste a" : "Elegiste";
-			setFeedback({
-				kind: "success",
-				message: `${verb} ${option.name}. Tu selección ya quedó confirmada.`,
-			});
-			startTransition(() => {
-				router.refresh();
-			});
-		} catch {
-			setFeedback({
-				kind: "error",
-				message:
-					"No se pudo conectar con el servidor para guardar tu grupo. Tu grupo actual no cambió.",
-			});
+			const verb = currentGroupId !== null ? "Te cambiaste a" : "Elegiste";
+			const next = await getSelectionFeedback(
+				() => selectStudentGroupAction(enrollmentId, group.id),
+				group.id,
+				`${verb} ${option.name}. Tu selección ya quedó confirmada.`,
+			);
+			setFeedback(next);
+			if (next.kind !== "uncertain") startTransition(() => router.refresh());
 		} finally {
 			inFlightRef.current = false;
 			setPendingGroupId(null);
@@ -127,17 +112,22 @@ export function GroupSelectionList({
 
 			{feedback && (
 				<p
-					role={feedback.kind === "error" ? "alert" : "status"}
+					role={feedback.kind !== "success" ? "alert" : "status"}
 					aria-live={
-						feedback.kind === "error" ? undefined : "polite"
+						feedback.kind !== "success" ? undefined : "polite"
 					}
 					className={
-						feedback.kind === "error"
+						feedback.kind !== "success"
 							? "mt-3 rounded-xl border border-danger/30 bg-danger-soft px-4 py-3 text-sm font-medium text-danger"
 							: "mt-3 rounded-xl border border-accent/30 bg-accent-soft px-4 py-3 text-sm font-medium text-accent-strong"
 					}
 				>
 					{feedback.message}
+					{feedback.kind === "uncertain" && (
+						<button type="button" className="ml-2 underline" onClick={() => window.location.reload()}>
+							Comprobar mi grupo actual
+						</button>
+					)}
 				</p>
 			)}
 
@@ -213,7 +203,7 @@ export function GroupSelectionList({
 												type="button"
 												disabled={
 													!option.canSelect ||
-													pendingGroupId !== null
+													pendingGroupId !== null || isRefreshing || feedback?.kind === "uncertain"
 												}
 												aria-busy={isSavingThis}
 												aria-label={option.ariaActionLabel}

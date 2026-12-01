@@ -228,6 +228,7 @@ const gradeErrors: Record<string, string> = {
     group_grade_reason_required: "Indica un motivo de corrección de hasta 1000 caracteres.",
     group_grade_access_denied: "No tienes permiso para guardar notas en este curso.",
     group_grade_resource_not_found: "El grupo o la evaluación no pertenece a este curso.",
+    group_grade_invalid_initial_reason: "El primer registro no admite motivo de corrección.",
     group_grade_invalid_value: "Ingresa una nota de 0 a 20 con hasta dos decimales.",
 };
 
@@ -263,7 +264,7 @@ export async function saveGroupGradeAction(formData: FormData) {
     if (error || !data) {
         const message = error?.message;
         return {
-            error: (message && gradeErrors[message]) || "No se pudo guardar la nota",
+            error: (message && gradeErrors[message]) || "Confirmación incierta. Reintenta con los mismos datos para verificar el guardado.",
             conflict: message === "group_grade_conflict",
         };
     }

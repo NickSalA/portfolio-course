@@ -19,7 +19,6 @@
 
 **Documentación:** reglas de registro/corrección y evidencia de límites y permisos.
 
-
 **Seguimiento local de EVA-01.** La migración `0046` centraliza el guardado, conserva los participantes originales y audita las correcciones. Pasaron la actualización desde `0045`, una instalación limpia, la suite SQL regular y el recorrido docente sintético. Las notas antiguas con destinatarios desconocidos se mantienen visibles y bloqueadas para edición. La consulta estudiantil queda en EVA-04 #27 y la exportación histórica en EXP-03 #40. La aceptación queda pendiente de revisión independiente. Este registro actualiza solo la ficha local. [Evidencia de EVA-01](../automatizaciones/gestion-evaluacion-grupal/evaluacion.md#eva-01-24--registro-y-corrección-de-notas-grupales)
 
 ### EVA-02 · Verificar puntos individuales y corrección no destructiva
@@ -84,7 +83,6 @@
 
 **Seguimiento local de EVA-04.** La migración `0048` habilita la consulta del alumno por matrícula autorizada y destinatarios históricos. Una actividad fechada con grupo verificable puede devolver un pendiente aunque todavía no exista una nota. La política de titularidad de puntos se conservó. La evidencia se registró en [evaluación EVA-04](../automatizaciones/gestion-evaluacion-grupal/evaluacion.md#eva-04-27--consulta-estudiantil-de-resultados). El panel corresponde a EVA-05 #28 y la aceptación queda pendiente de revisión independiente. Este seguimiento se actualizó en el repositorio local.
 
-
 ### EVA-05 · Mostrar notas y puntos propios en el panel del alumno
 
 **Antecedentes BASE-01:** [Contraste de referencia](../03-calidad-y-operacion/inventario-capacidades-base-01.md#interfaces-y-recorrido-visible). El panel existente muestra puntos, no notas. Integrar consulta histórica sin reconstruir el panel completo; verificar actividad/grupo original, pendientes/cero y estados visibles.
@@ -102,7 +100,8 @@
 **Documentación:** recorrido estudiantil y pruebas de carga, vacío y error.
 
 **Seguimiento local de EVA-05:** implementado el panel estudiantil de notas grupales históricas separado de puntos, reutilizando la RPC `list_student_group_grades` de `0048`:
-- **Antecedentes BASE-01 atendidos:** [`get-dashboard.ts`](../../portfolio-coursse/lib/student/get-dashboard.ts) consulta `list_student_group_grades` por matrícula activa preservando `0` explícito vs `null` pendiente y aislando fallos (`gradesError`) sin ocultar puntos ni matrícula; [`student-course-card.tsx`](../../portfolio-coursse/components/student-portal/student-course-card.tsx) separa la sección *Notas grupales* de *Puntos*, muestra fecha en `America/Lima`, grupo histórico de la actividad (indicando cuando difiere del grupo actual) y estado `Pendiente`, sin botón de publicación ni cálculo ajustado individual.
+
+- **Antecedentes BASE-01 atendidos:** [`get-dashboard.ts`](../../portfolio-coursse/lib/student/get-dashboard.ts) consulta `list_student_group_grades` por matrícula activa preservando `0` explícito vs `null` pendiente y aislando fallos (`gradesError`) sin ocultar puntos ni matrícula; [`student-course-card.tsx`](../../portfolio-coursse/components/student-portal/student-course-card.tsx) separa la sección _Notas grupales_ de _Puntos_, muestra fecha en `America/Lima`, grupo histórico de la actividad (indicando cuando difiere del grupo actual) y estado `Pendiente`, sin botón de publicación ni cálculo ajustado individual.
 - **Pruebas ejecutadas:** `pnpm test` (`get-student-dashboard.test.ts` ampliado a 5 casos), `pnpm lint`, `pnpm typecheck` y `pnpm build`.
 - **Pendiente:** recorrido visual en navegador con sesión sintética y revisión independiente; seguimiento actualizado solo localmente, no en GitHub. Contribución siguiente: `EVA-06 #29`.
 
@@ -136,4 +135,16 @@
 
 **Aceptación:** un reintento equivalente converge al mismo resultado académico; una corrección nueva no se confunde con un reintento y los fallos no se presentan como éxito.
 
-**Documentación:** comportamiento de recuperación, pasos y resultados de prueba.
+**Contraste y recuperación implementada (seguimiento local, sin cierre en GitHub):**
+
+| Si se pierde la respuesta al… | Cómo comprobar o reintentar                                                                                                                                                                                                                                                                                                      |
+| ----------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Elegir grupo                  | Usar **Comprobar mi grupo actual**: se vuelve a consultar la matrícula sin reenviar la elección. Solo elegir de nuevo si el cambio sigue pendiente.                                                                                                                                                                              |
+| Guardar una nota              | Reintentar el borrador con la misma revisión y contenido. La migración `0055` reconoce la última escritura equivalente; una corrección requiere además el mismo docente y motivo. Ante conflicto, revisar la nota actual antes de corregir.                                                                                      |
+| Registrar puntos              | Preparar el movimiento y conservar el comprobante privado antes de confirmar. En otra sesión o dispositivo, recuperarlo con la misma cuenta y contexto. Si no figura en el historial, reintentar con el mismo comprobante, no con un UUID nuevo. Sin comprobante, la ausencia en el historial no demuestra que el intento falló. |
+
+**Antecedentes BASE-01:** se reutiliza la RPC `0042` de EVA-02: un UUID coincidente por sí solo no acredita éxito. Para notas se conserva el control de revisión de EVA-01 y para grupos se consulta la matrícula de GRP-03, sin deducir el resultado de un error de red.
+
+**Evidencia:** desde `portfolio-coursse/` pasaron `npm test` (95 pruebas), `npm run typecheck` y `npm run lint`. Las pruebas unitarias simulan pérdida de respuesta antes/después del cambio de grupo y recuperación de un comprobante sin almacenamiento previo. Se ampliaron `supabase/qa/eva_01_group_grades.sql` y `supabase/qa/eva_02_point_replay.sql`; `test:db` no pudo ejecutarse sin el contenedor `supabase_db_portfolio-course`.
+
+**Pendiente para aceptar EVA-07 #30:** aplicar `0055` en Supabase local y ejecutar la suite SQL; comprobar en navegador pérdida de respuesta antes/después de confirmar, recuperación de puntos entre dispositivos y dos ediciones simultáneas de nota. Sigue pendiente la carrera por el último cupo de GRP-03 #20. No se declara usabilidad ni aceptación de extremo a extremo (EVA-06 #29).

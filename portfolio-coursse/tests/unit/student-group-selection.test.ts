@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
 	getGroupOptionViewModel,
+	getSelectionFeedback,
 	getStudentWindowState,
 	mapGroupSelectionRpcError,
 	normalizeGroupOptions,
@@ -209,5 +210,30 @@ describe("student group selection helpers", () => {
 			},
 		]);
 		expect(normalizeGroupOptions(null)).toEqual([]);
+	});
+});
+
+describe("recuperación de la elección", () => {
+	it.each([false, true])("no reenvía ni supone el resultado si se pierde la respuesta (guardado=%s)", async (committed) => {
+		let writes = 0;
+		let currentGroup = 1;
+		const feedback = await getSelectionFeedback(async () => {
+			writes++;
+			if (committed) currentGroup = 2;
+			throw new Error("conexión perdida");
+		}, 2, "Confirmado");
+		expect(feedback.kind).toBe("uncertain");
+		expect(feedback.message).toContain("comprueba tu grupo actual");
+		expect(writes).toBe(1);
+		const refreshed = getGroupOptionViewModel({ group: { id: 2, group_position: 2, capacity: 4, active_members: 1 }, currentGroupId: currentGroup, windowStatus: "open", courseName: "Curso" });
+		expect(refreshed.canSelect).toBe(!committed);
+	});
+	it("distingue rechazo, error desconocido y confirmación del destino", async () => {
+		for (const [code, kind] of [["group-full", "error"], ["group", "uncertain"]] as const) {
+			expect((await getSelectionFeedback(async () => ({ ok: false, code, error: STUDENT_GROUP_ERROR_MESSAGES[code] }), 2, "Confirmado")).kind).toBe(kind);
+		}
+		for (const id of [1, 2]) {
+			expect((await getSelectionFeedback(async () => ({ ok: true, groupId: id }), 2, "Confirmado")).kind).toBe(id === 2 ? "success" : "uncertain");
+		}
 	});
 });

@@ -206,11 +206,8 @@ export function GroupGradesTable({
 				grade: result.grade,
 				revision: result.revision,
 			};
-		} catch (error) {
-			const errorMessage =
-				error instanceof Error && error.message.trim()
-					? "No se pudo conectar con el servidor para confirmar el guardado. Tu borrador se conserva."
-					: "No se pudo guardar la nota. Tu borrador se conserva.";
+		} catch {
+			const errorMessage = "Confirmación incierta. Tu borrador se conserva. Reintenta con los mismos datos para verificar el guardado.";
 			setErrors((previous) => ({ ...previous, [key]: errorMessage }));
 			setStatus((previous) => {
 				const next = { ...previous };
@@ -387,17 +384,6 @@ export function GroupGradesTable({
 			),
 	);
 
-	const liveCorrectionGroup = correction
-		? groups.find((g) => g.id === correction.group.id) ?? correction.group
-		: null;
-	const liveCorrectionServerGrade =
-		correction && liveCorrectionGroup
-			? liveCorrectionGroup.grades[correction.evaluation.id]
-			: undefined;
-	const liveCorrectionPrevious = correction
-		? latestGrade(liveCorrectionServerGrade, savedGrades[correction.key]) ??
-			correction.previous
-		: null;
 
 	return (
 		<div className="space-y-4">
@@ -413,7 +399,7 @@ export function GroupGradesTable({
 					}
 				}}
 			>
-				{correction && liveCorrectionPrevious && (
+				{correction && (
 					<form
 						className="space-y-4"
 						noValidate
@@ -438,8 +424,7 @@ export function GroupGradesTable({
 								studentNames,
 							);
 							const fallbackParticipants =
-								liveCorrectionServerGrade?.participants ??
-								liveCorrectionPrevious.participants ??
+								correction.previous.participants ??
 								snapshot.names;
 
 							setCorrectionError(null);
@@ -448,13 +433,13 @@ export function GroupGradesTable({
 								group: correction.group,
 								evaluation: correction.evaluation,
 								value: correction.value,
-								revision: liveCorrectionPrevious.revision,
+								revision: correction.previous.revision,
 								reason: trimmedReason,
 								fallbackParticipants,
 							});
 							setCorrectionSaving(false);
 
-							if (outcome.ok) {
+							if (outcome.ok || outcome.conflict) {
 								closeCorrection(correction.key);
 							} else {
 								setCorrectionError(outcome.error);
@@ -476,9 +461,9 @@ export function GroupGradesTable({
 								{correction.evaluation.name}
 							</p>
 							<p className="text-muted">
-								Nota vigente:{" "}
+								Nota al iniciar la corrección:{" "}
 								<strong className="text-foreground">
-									{liveCorrectionPrevious.grade}
+									{correction.previous.grade}
 								</strong>{" "}
 								· Nueva nota:{" "}
 								<strong className="text-foreground">

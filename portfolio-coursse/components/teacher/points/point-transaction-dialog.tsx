@@ -6,6 +6,8 @@ import { registerPointTransaction } from "@/app/teacher/points/actions";
 import { VoidPointTransactionButton } from "@/components/teacher/points/void-point-transaction-button";
 import { formatLimaDateTime } from "@/lib/teacher/group-config";
 
+import { pointOutcome, readPointReceipt, type PointAttempt } from "./point-receipt";
+
 type Transaction = {
     id: number;
     public_id: string;
@@ -47,39 +49,36 @@ export function PointTransactionDialog({
     const [message, setMessage] = useState("");
     const storageKey = `point-pending:${userId}:${period}:${course}:${student.id}`;
 
+    const [receipt, setReceipt] = useState("");
+    const [importText, setImportText] = useState("");
+
+    function restore(pending: PointAttempt) {
+        const outcome = pointOutcome(pending, userId, student.transactions);
+        if (outcome === "confirmed" || outcome === "voided") {
+            sessionStorage.removeItem(storageKey);
+            setReceipt("");
+            dialogRef.current?.querySelector("form")?.reset();
+            setMessage(outcome === "voided" ? "El movimiento consta como anulado. No se volvió a registrar." : "El movimiento ya consta en el historial. No se volvió a registrar.");
+            return;
+        }
+        if (outcome === "conflict") throw new Error("conflict");
+        sessionStorage.setItem(storageKey, JSON.stringify(pending));
+        setReceipt(JSON.stringify({ context: storageKey, ...pending }));
+        const form = dialogRef.current!.querySelector("form")!;
+        (form.elements.namedItem("points") as HTMLInputElement).value = String(pending.points);
+        (form.elements.namedItem("reason") as HTMLSelectElement).value = pending.reason;
+        setMessage("Guarda el comprobante antes de confirmar. Si pierdes la respuesta, recupéralo y confirma el mismo intento.");
+    }
+
     function openDialog() {
         setMessage("");
+        setReceipt("");
+        setImportText("");
+        submittingRef.current = false;
+        setIsSubmitting(false);
         try {
             const raw = sessionStorage.getItem(storageKey);
-            if (raw) {
-                const pending = JSON.parse(raw);
-                const confirmed = student.transactions.some(
-                    (t) =>
-                        t.public_id === pending.id &&
-                        t.created_by === userId &&
-                        t.points === pending.points &&
-                        (t.reason ?? "") === pending.reason,
-                );
-                if (confirmed) sessionStorage.removeItem(storageKey);
-                else {
-                    const form = dialogRef.current?.querySelector("form");
-                    if (form) {
-                        (
-                            form.elements.namedItem(
-                                "points",
-                            ) as HTMLInputElement
-                        ).value = String(pending.points);
-                        (
-                            form.elements.namedItem(
-                                "reason",
-                            ) as HTMLSelectElement
-                        ).value = pending.reason;
-                    }
-                    setMessage(
-                        "Hay un envío sin confirmar. Reintenta con los mismos datos; consulta el historial antes de descartarlo.",
-                    );
-                }
-            }
+            if (raw) restore(JSON.parse(raw));
         } catch {
             setMessage(
                 "No se pudo acceder al intento pendiente. Habilita el almacenamiento de sesión para registrar puntos con seguridad.",
@@ -130,10 +129,11 @@ export function PointTransactionDialog({
                                 return;
                             }
                             const id = pending?.id ?? crypto.randomUUID();
-                            sessionStorage.setItem(
-                                storageKey,
-                                JSON.stringify({ id, points, reason }),
-                            );
+                            if (!pending || !receipt) {
+                                event.preventDefault();
+                                restore({ id, points, reason });
+                                return;
+                            }
                             (
                                 form.elements.namedItem(
                                     "transaction_public_id",
@@ -189,10 +189,23 @@ export function PointTransactionDialog({
                             ×
                         </button>
                     </div>
+                    {receipt ? <label className="mt-4 block text-sm">Comprobante privado (cópialo para otro dispositivo)
+                        <input className="block w-full" readOnly value={receipt} onFocus={e => e.target.select()} />
+                    </label> : <details className="mt-4 text-sm"><summary>Recuperar con comprobante</summary>
+                        <label>Comprobante privado <input value={importText} onChange={e => setImportText(e.target.value)} /></label>
+                        <button type="button" onClick={() => {
+                            try {
+                                const attempt = readPointReceipt(importText, storageKey);
+                                if (sessionStorage.getItem(storageKey)) throw new Error("pending");
+                                restore(attempt);
+                                setImportText("");
+                            } catch { setMessage("No se recuperó el comprobante. Comprueba docente, curso, periodo, alumno y si ya hay un intento pendiente."); }
+                        }}>Verificar intento</button>
+                    </details>}
                     {message && (
                         <div role="alert" className="mt-4 text-sm text-danger">
                             <p>{message}</p>
-                            <button
+                            {receipt && <button
                                 type="button"
                                 className="mt-2 inline-flex min-h-9 items-center rounded-lg px-2 py-1 underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
                                 onClick={() => {
@@ -205,6 +218,7 @@ export function PointTransactionDialog({
                                             sessionStorage.removeItem(
                                                 storageKey,
                                             );
+                                            setReceipt("");
                                             setMessage("");
                                         } catch {
                                             setMessage(
@@ -215,7 +229,7 @@ export function PointTransactionDialog({
                                 }}
                             >
                                 Descartar intento pendiente
-                            </button>
+                            </button>}
                         </div>
                     )}
                     <div className="mt-6 border-y border-border py-5">
@@ -254,7 +268,7 @@ export function PointTransactionDialog({
                                 disabled={isSubmitting}
                                 className="min-h-9 self-end rounded-xl bg-accent px-4 py-2 text-sm font-semibold text-on-accent transition hover:bg-accent-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:cursor-wait disabled:opacity-60"
                             >
-                                Registrar
+                                {receipt ? "Confirmar movimiento" : "Preparar movimiento"}
                             </button>
                         </div>
                     </div>
