@@ -98,6 +98,8 @@
 
 **Documentación:** evidencia de M1 y pendientes para registro.
 
+**Seguimiento local de GRP-05:** ejecutadas en Supabase local (`0001`–`0055`) las suites `grp_01_group_configuration.sql`, `grp_02_group_membership_history.sql`, `grp_03_group_selection.sql` y la nueva [`grp_05_m1_qa.sql`](../../portfolio-coursse/supabase/qa/grp_05_m1_qa.sql) (`PASS GRP-05`: ventana cerrada/abierta/reabierta, aislamiento de curso B, reducción preservando grupo con notas, trayectoria `T1 -> A1` / `T2 -> A2`). Pendientes: prueba de carrera real en dos sesiones para el último cupo y revisión en PR. Seguimiento actualizado solo localmente, no en GitHub.
+
 ### GRP-06 · Definir actividades y resolver sus participantes
 
 **Antecedentes BASE-01:** [Contraste de referencia](../03-calidad-y-operacion/inventario-capacidades-base-01.md#3-grupos-cupo-ventana-e-historia). No hay fecha de realización ni resolver de participantes históricos en el modelo revisado. Acordar orden temporal y reparación de pasado desconocido antes de atribuir resultados.
