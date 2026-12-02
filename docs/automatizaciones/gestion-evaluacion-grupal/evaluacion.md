@@ -807,3 +807,20 @@ La suite separada `test:db --pending` confirmó el caso de preservación de GRP-
   - [`exp-04-qa-matrix.test.ts`](../../../portfolio-coursse/tests/unit/exp-04-qa-matrix.test.ts) (`2/2`): matriz sintética completa con `XLSX.read`, redondeo half-up solo en `Promedio ajustado`, `0` vs. pendiente (`null`), saldo negativo, anulados, límite `20`, saldo `0`, cambio `A -> B`, repetición HTTP y denegación `401` / `403`.
   - `pnpm lint`, `pnpm typecheck`, `pnpm test:node` (`14/14`) y `pnpm test` (`18` archivos / `92` pruebas).
 - **Limitación en este equipo:** `playwright install chromium` y `next build` (fase TypeScript worker) fallaron por límite de memoria virtual / archivo de paginación en Windows (`AlignedAlloc Allocation failed` / `spawn UNKNOWN`), por lo que la ejecución de Playwright en esta PC quedó pendiente (los recorridos `Q-E01`–`Q-E18` en navegador ya cuentan con ejecución registrada en `QA-01` PR #74). También queda pendiente la carrera real en dos sesiones para el último cupo (`GRP-03`/`GRP-05`). Este seguimiento se actualizó solo localmente, no en GitHub.
+
+---
+
+## DOC-02 #48 · Consolidación documental y revisión de M2
+
+**Fecha:** `2026-12-02` · **Rama:** `feature/DOC-02-documentacion-m2` · **Base:** `develop` `764bb49` · **Tipo:** consolidación documental sin cambios de código ni nuevas migraciones SQL.
+
+### Alcance consolidado y contraste de pantallas
+
+- **Síntesis y evidencias reunidas en [`consolidacion-m2-doc-02.md`](../../03-calidad-y-operacion/consolidacion-m2-doc-02.md):** se consolidaron las evidencias registradas previamente para `EVA-01 #24`, `EVA-02 #25`, `EVA-03 #26`, `EVA-04 #27`, `EVA-05 #28`, `EVA-07 #30` (`0055`–`0063`) y los recorridos M2 de `QA-01 #42` (`Q-E01`–`Q-E18`), distinguiendo lo verificado en SQL, pruebas unitarias y navegador local de lo que permanece pendiente.
+- **Representación actualizada de pantallas M2:** se contrastó el prototipo textual `P-01` (`development/09-anexos.md`) frente a las vistas reales de `/teacher/grades`, `/teacher/points` y `/student` (filtro por evaluación, barra de progreso, creación transaccional de evaluaciones `0061`, `<dialog>` con *focus trap* de `QA-01`, simplificación de puntos con botón único y recuperación interna en `EVA-07`, y unificación por curso en `/student` con badges `Calificada · Nota base` / `Pendiente`, puntos y reclamos).
+- **Fallos, bloqueos y preparación adelantada de M3:** quedaron documentados la ausencia de registro local dedicado para `EVA-06 #29`, el cambio de criterio en `0062`–`0063` (captura de integrantes actuales al confirmar la nota y desalineación pendiente en `EVA-04` y `REC-02`), la colisión de numeración SQL `0055_*` y el salto `0057`→`0059`, el fallo por CRLF en `grp_06_concurrency.sh` en Windows y las limitaciones de `EVA-07` (instalación limpia `0059`–`0063`, despliegue coordinado, E2E tras `0062`–`0063`, reconciliación visual por celda, carrera automatizada de revocación de puntos y dispositivos físicos). Se inventarió asimismo el adelanto ya integrado de M3 (`REC-*`, `EXP-*`, `QA-03`), remitiendo su cierre a `DOC-03 #49`.
+
+### Límites y pendientes de cierre
+
+- En `DOC-02` **no se ejecutaron nuevas pruebas ni se realizó una demostración integral nueva**; tampoco se declara aceptación de M2.
+- Permanecen pendientes la recopilación confirmada de aportes de los cinco integrantes, el registro y cierre formal de `EVA-06 #29` y la revisión independiente de R1 (`@NickSalA`) en PR hacia `develop`. Este seguimiento se actualizó solo localmente, no en GitHub.
