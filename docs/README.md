@@ -12,6 +12,8 @@ El [backlog](backlog/README.md) contiene 44 fichas de issues con responsable, re
 
 Las especificaciones antiguas pueden consultarse como referencia, pero los acuerdos consolidados y el caso vigente orientan el alcance actual. No se debe confundir ese alcance con el código o la evidencia histórica. El [estado actual](03-calidad-y-operacion/estado-actual.md) y la [evaluación](automatizaciones/gestion-evaluacion-grupal/evaluacion.md) mantienen esa distinción.
 
+La [consolidación de M1 para el informe](03-calidad-y-operacion/consolidacion-m1-doc-01.md) reúne evidencias, límites y pendientes de DOC-01.
+
 El material académico está en [development/](../development/README.md); allí se explica la propuesta sin detalles técnicos. `docs/` conserva contexto de producto, diseño, gestión y evidencia de ingeniería.
 
 ## Primer arranque del equipo
