@@ -167,7 +167,7 @@ begin
     update public.claims set status = 'pending', teacher_response = null, reviewed_by = null, responded_at = null
     where claim_type = 'point_transaction' and point_transaction_id = current_setting('qa.point_s1_neg_id')::bigint;
     raise exception 'FAIL REC-01: responded claim was reopened';
-  exception when raise_exception then
+  exception when check_violation then
     if sqlerrm <> 'claim_response_is_final' then raise; end if;
   end;
 

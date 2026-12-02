@@ -789,3 +789,24 @@ La suite separada `test:db --pending` confirmó el caso de preservación de GRP-
 - Esta auditoría acredita ausencia de bloqueos de teclado, contraste AA medido sobre tokens y estilos computados (`getComputedStyle`), objetivos interactivos `>= 24×24 px`, `Focus Not Obscured` y responsividad en Chrome headless (`1280×800` y `375×812`) con datos sintéticos `@example.test`, pero **NO declara conformidad total WCAG 2.2 AA**.
 - No sustituye una evaluación manual con tecnologías de asistencia reales (`NVDA`, `JAWS`, `VoiceOver`, `TalkBack`), dispositivos móviles físicos, modo de colores forzados del sistema operativo (*Windows High Contrast*), zoom al `400 %` con textos extremos ni servicios externos en producción (`Google OAuth` / `SMTP`).
 - **Pendientes de seguimiento:** revisión independiente de `@fabrizio25504` (R4) en PR hacia `develop`, validación integral de privacidad/integridad en `QA-02 #43` (R3), evaluación comparativa en `QA-04 #45` (R4) y cierre consolidado en `QA-05 #46` (R1). Este seguimiento se actualizó solo en archivos locales, no en GitHub.
+
+---
+
+## EXP-04 #41 · QA de descarga, cálculo, privacidad y repetición (avance sin Docker)
+
+**Fecha:** 2026-12-01 · **Rama:** `test/qa-grp05-rec07-exp04` (desde `develop` `e191c53`) · **Entorno:** Windows 11, Node 22+, `pnpm 11.20.0`, Vitest `5.0.3`, Docker Desktop `29.1.3` + Supabase local (`0001`–`0055`).
+
+### Ejecución en Docker / Supabase local (`GRP-05 #22`, `REC-07 #37`, `EXP-04 #41`)
+
+- **Base de datos y migraciones (`0001`–`0055`):** `supabase db reset --local` aplicó `0001`–`0054` y `supabase migration up --local` aplicó la nueva migración [`0055_revoke_claims_write_privileges.sql`](../../../portfolio-coursse/supabase/migrations/0055_revoke_claims_write_privileges.sql).
+- **Hallazgo real detectado y corregido en `REC-01` / `REC-07`:** al ejecutar `rec_01_claims_model.sql` contra Postgres real, `DELETE FROM public.claims` como `authenticated` no lanzó `42501 insufficient_privilege` porque `0050_claims_model_and_rls.sql` revocó privilegios solo a `public, anon` (dejando `UPDATE`/`DELETE`/`TRUNCATE` de los privilegios por defecto en `authenticated`). Además, `rec_01_claims_model.sql:170` capturaba `raise_exception` en lugar de `check_violation` (`23514` emitido por `validate_claim_mutation`). Corregido en `0055_revoke_claims_write_privileges.sql` y `rec_01_claims_model.sql`; la suite pasó (`PASS REC-01`).
+- **Suites SQL ejecutadas y aprobadas en `supabase_db_portfolio-course`:**
+  - `current_capabilities`, `eva_02_point_audit`, `eva_02_point_replay`, `group_grades_rls`, `eva_01_group_grades`, `eva_04_student_results`, `base_04_courses_periods`, `base_05_import_students`, `base_06_student_enrollment`, `grp_01_group_configuration`, `grp_02_group_membership_history`, `grp_03_group_selection`.
+  - Nueva suite [`grp_05_m1_qa.sql`](../../../portfolio-coursse/supabase/qa/grp_05_m1_qa.sql): `PASS GRP-05` (ventana cerrada/abierta/reabierta, aislamiento de curso B, reducción de grupos preservando grupo vacío con notas, trayectoria histórica `T1 -> A1`, `T2 -> A2`).
+  - `rec_01_claims_model` (`PASS REC-01`), `rec_02_claim_submission` (`PASS REC-02`), `rec_03_claim_transitions` (`PASS REC-03`), `rec_06_claim_notifications` (`PASS REC-06`).
+  - `exp_03_course_export` (`PASS EXP-03`).
+  - *Nota preexistente Windows:* `grp_06_activity_participants.sql` falla en `pnpm test:db` por CRLF en `grp_06_concurrency.sh`.
+- **Pruebas unitarias y XLSX (`EXP-04`):**
+  - [`exp-04-qa-matrix.test.ts`](../../../portfolio-coursse/tests/unit/exp-04-qa-matrix.test.ts) (`2/2`): matriz sintética completa con `XLSX.read`, redondeo half-up solo en `Promedio ajustado`, `0` vs. pendiente (`null`), saldo negativo, anulados, límite `20`, saldo `0`, cambio `A -> B`, repetición HTTP y denegación `401` / `403`.
+  - `pnpm lint`, `pnpm typecheck`, `pnpm test:node` (`14/14`) y `pnpm test` (`18` archivos / `92` pruebas).
+- **Limitación en este equipo:** `playwright install chromium` y `next build` (fase TypeScript worker) fallaron por límite de memoria virtual / archivo de paginación en Windows (`AlignedAlloc Allocation failed` / `spawn UNKNOWN`), por lo que la ejecución de Playwright en esta PC quedó pendiente (los recorridos `Q-E01`–`Q-E18` en navegador ya cuentan con ejecución registrada en `QA-01` PR #74). También queda pendiente la carrera real en dos sesiones para el último cupo (`GRP-03`/`GRP-05`). Este seguimiento se actualizó solo localmente, no en GitHub.

@@ -85,3 +85,5 @@ Antes de implementar, verificar lo existente y conservar lo que pase los criteri
 **Aceptación:** los casos documentan esperado y observado, incluido un promedio que exige redondeo final. Las descargas repetidas mantienen resultados y dejan intactos puntos y notas base; no hay acceso ajeno ni sustitución de pendientes por cero. Los casos pendientes o fallidos se identifican y no se declara cierre con fallos esenciales de cálculo, atribución o privacidad.
 
 **Documentación:** actualizar [evidencia](../automatizaciones/gestion-evaluacion-grupal/evaluacion.md) con matriz, resultados, archivos sintéticos y limitaciones; reflejar el alcance verificado en [estado actual](../03-calidad-y-operacion/estado-actual.md).
+
+**Seguimiento local de EXP-04:** agregada la matriz sintética y verificación de ruta HTTP/XLSX en [`exp-04-qa-matrix.test.ts`](../../portfolio-coursse/tests/unit/exp-04-qa-matrix.test.ts) (`2/2` en `pnpm test`, junto con `pnpm lint`, `pnpm typecheck` y `pnpm test:node` `14/14`) y ejecutada `exp_03_course_export.sql` en Supabase local (`PASS EXP-03`). Seguimiento actualizado solo localmente, no en GitHub.
