@@ -6,6 +6,10 @@ export function pointErrorOutcome(error: { code?: string }) {
 
 export type PointAttempt = { id: string; points: number; reason: string };
 
+export function samePointAttempt(a: PointAttempt, b: PointAttempt) {
+    return a.id === b.id && a.points === b.points && a.reason === b.reason;
+}
+
 export function readPointReceipt(raw: string, context: string): PointAttempt {
     const value = JSON.parse(raw);
     if (

@@ -41,6 +41,32 @@ export async function checkPointReceipt(
     return pointOutcome(attempt, userData.user.id, rows);
 }
 
+export async function coordinatePointAttempt(
+    course: string,
+    period: string,
+    authorizationId: number,
+    operation: "discover" | "prepare" | "confirm" | "abandon",
+    attempt?: { id: string; points: number; reason: string },
+): Promise<{
+    id: string;
+    points: number;
+    reason: string;
+    state: string;
+} | null> {
+    const supabase = await createClient();
+    const { data, error } = await supabase.rpc("coordinate_point_attempt", {
+        target_authorization_id: authorizationId,
+        target_course: course,
+        target_period: period,
+        operation,
+        attempt_id: attempt?.id ?? null,
+        attempt_points: attempt?.points ?? null,
+        attempt_reason: attempt?.reason ?? null,
+    });
+    if (error) throw new Error("No se pudo coordinar el intento");
+    return data;
+}
+
 export async function voidPointTransaction(formData: FormData) {
     const transactionId = Number(formData.get("transaction_id"));
     const course = String(formData.get("course") ?? "").trim();
@@ -112,18 +138,24 @@ export async function registerPointTransaction(formData: FormData) {
     if (!userData.user) redirect("/login");
 
     const { data: registered, error } = await supabase.rpc(
-        "register_point_transaction_in_context",
+        "coordinate_point_attempt",
         {
             target_authorization_id: authorizationId,
             target_course: course,
             target_period: period,
-            transaction_public_id: transactionPublicId,
-            transaction_points: points,
-            transaction_reason: reason || null,
+            operation: "confirm",
+            attempt_id: transactionPublicId,
+            attempt_points: points,
+            attempt_reason: reason || null,
         },
     );
     if (error) redirect(`${path}&error=${pointErrorOutcome(error)}`);
-    if (!registered) {
+    if (
+        !registered ||
+        registered.state !== "confirmed" ||
+        registered.points !== points ||
+        registered.reason !== reason
+    ) {
         console.error("Point registration failed", {
             error,
             authorizationId,

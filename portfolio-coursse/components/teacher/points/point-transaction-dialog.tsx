@@ -4,12 +4,17 @@ import { useId, useRef, useState } from "react";
 
 import {
     checkPointReceipt,
+    coordinatePointAttempt,
     registerPointTransaction,
 } from "@/app/teacher/points/actions";
 import { VoidPointTransactionButton } from "@/components/teacher/points/void-point-transaction-button";
 import { formatLimaDateTime } from "@/lib/teacher/group-config";
 
-import { readPointReceipt, type PointAttempt } from "./point-receipt";
+import {
+    readPointReceipt,
+    samePointAttempt,
+    type PointAttempt,
+} from "./point-receipt";
 
 type Transaction = {
     id: number;
@@ -64,7 +69,7 @@ export function PointTransactionDialog({
         );
         if (outcome === "confirmed" || outcome === "voided") {
             const stored = localStorage.getItem(storageKey);
-            if (stored && JSON.parse(stored).id === pending.id)
+            if (stored && samePointAttempt(JSON.parse(stored), pending))
                 localStorage.removeItem(storageKey);
             setReceipt("");
             dialogRef.current?.querySelector("form")?.reset();
@@ -77,7 +82,7 @@ export function PointTransactionDialog({
         }
         if (outcome === "conflict") throw new Error("conflict");
         const stored = localStorage.getItem(storageKey);
-        if (stored && JSON.parse(stored).id !== pending.id)
+        if (stored && !samePointAttempt(JSON.parse(stored), pending))
             throw new Error("pending");
         localStorage.setItem(storageKey, JSON.stringify(pending));
         setReceipt(JSON.stringify({ context: storageKey, ...pending }));
@@ -106,12 +111,44 @@ export function PointTransactionDialog({
         submittingRef.current = false;
         setIsSubmitting(false);
         try {
+            const serverPending = await coordinatePointAttempt(
+                course,
+                period,
+                student.id,
+                "discover",
+            );
             const legacy = sessionStorage.getItem(storageKey);
-            if (legacy && !localStorage.getItem(storageKey))
+            let raw = localStorage.getItem(storageKey);
+            if (legacy && !raw) {
                 localStorage.setItem(storageKey, legacy);
-            const raw = localStorage.getItem(storageKey);
-            if (raw) await restore(JSON.parse(raw));
-            if (legacy) sessionStorage.removeItem(storageKey);
+                raw = legacy;
+            }
+            const local = raw ? (JSON.parse(raw) as PointAttempt) : null;
+            if (local) await restore(local);
+            else if (serverPending) await restore(serverPending);
+            if (
+                legacy &&
+                raw &&
+                samePointAttempt(JSON.parse(legacy), JSON.parse(raw))
+            )
+                sessionStorage.removeItem(storageKey);
+            if (
+                local &&
+                serverPending &&
+                !samePointAttempt(local, serverPending)
+            ) {
+                setMessage(
+                    "Hay un comprobante local distinto del intento pendiente en el servidor. Conserva y verifica el comprobante local antes de descartarlo; después vuelve a abrir el diálogo para recuperar el intento del servidor.",
+                );
+            } else if (
+                legacy &&
+                raw &&
+                !samePointAttempt(JSON.parse(legacy), JSON.parse(raw))
+            ) {
+                setMessage(
+                    "Hay otro comprobante en esta sesión. Se conservó; resuelve el comprobante local y vuelve a abrir el diálogo.",
+                );
+            }
         } catch {
             setMessage(
                 "No se pudo acceder al intento pendiente. Habilita el almacenamiento de sesión para registrar puntos con seguridad.",
@@ -137,10 +174,7 @@ export function PointTransactionDialog({
                 <form
                     action={registerPointTransaction}
                     onSubmit={async (event) => {
-                        if (submittingRef.current) {
-                            event.preventDefault();
-                            return;
-                        }
+                        if (submittingRef.current) return;
                         try {
                             const form = event.currentTarget;
                             const data = new FormData(form);
@@ -169,7 +203,40 @@ export function PointTransactionDialog({
                                     pending.id
                             ) {
                                 event.preventDefault();
-                                await restore({ id, points, reason });
+                                const prepared = await coordinatePointAttempt(
+                                    course,
+                                    period,
+                                    student.id,
+                                    "prepare",
+                                    { id, points, reason },
+                                );
+                                if (!prepared || prepared.state !== "pending")
+                                    throw new Error("attempt unavailable");
+                                await restore(prepared);
+                                return;
+                            }
+                            event.preventDefault();
+                            const prepared = await coordinatePointAttempt(
+                                course,
+                                period,
+                                student.id,
+                                "prepare",
+                                { id, points, reason },
+                            );
+                            if (
+                                !prepared ||
+                                prepared.id !== id ||
+                                prepared.state !== "pending"
+                            ) {
+                                if (prepared?.state === "pending") {
+                                    setMessage(
+                                        "Otro intento está pendiente en el servidor. Conserva y verifica el comprobante local antes de descartarlo; después vuelve a abrir el diálogo.",
+                                    );
+                                } else {
+                                    setMessage(
+                                        "El intento ya no está pendiente. Consulta el historial antes de continuar.",
+                                    );
+                                }
                                 return;
                             }
                             (
@@ -179,6 +246,7 @@ export function PointTransactionDialog({
                             ).value = id;
                             submittingRef.current = true;
                             setIsSubmitting(true);
+                            form.requestSubmit();
                         } catch {
                             event.preventDefault();
                             setMessage(
@@ -230,6 +298,13 @@ export function PointTransactionDialog({
                             ×
                         </button>
                     </div>
+                    <p className="mt-4 text-sm text-muted">
+                        Que no haya un intento pendiente en el servidor no
+                        demuestra que un guardado anterior desde otro
+                        dispositivo haya fallado. Comprueba el historial y
+                        conserva o recupera su comprobante antes de registrar
+                        otro movimiento.
+                    </p>
                     {receipt ? (
                         <label className="mt-4 block text-sm">
                             Comprobante privado (cópialo para otro dispositivo)
@@ -282,24 +357,48 @@ export function PointTransactionDialog({
                                 <button
                                     type="button"
                                     className="mt-2 inline-flex min-h-9 items-center rounded-lg px-2 py-1 underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-                                    onClick={() => {
+                                    onClick={async () => {
                                         if (
                                             window.confirm(
                                                 "Si el envío anterior sí se guardó, descartarlo y volver a registrar puede duplicar los puntos. Consulta el historial antes de continuar. ¿Descartar?",
                                             )
                                         ) {
                                             try {
+                                                const attempt =
+                                                    readPointReceipt(
+                                                        receipt,
+                                                        storageKey,
+                                                    );
+                                                const result =
+                                                    await coordinatePointAttempt(
+                                                        course,
+                                                        period,
+                                                        student.id,
+                                                        "abandon",
+                                                        attempt,
+                                                    );
+                                                if (
+                                                    !result ||
+                                                    result.state !== "abandoned"
+                                                ) {
+                                                    setMessage(
+                                                        "El movimiento ya fue confirmado. Consulta el historial.",
+                                                    );
+                                                    return;
+                                                }
                                                 const stored =
                                                     localStorage.getItem(
                                                         storageKey,
                                                     );
                                                 if (
                                                     stored &&
-                                                    JSON.parse(stored).id ===
+                                                    samePointAttempt(
+                                                        JSON.parse(stored),
                                                         readPointReceipt(
                                                             receipt,
                                                             storageKey,
-                                                        ).id
+                                                        ),
+                                                    )
                                                 )
                                                     localStorage.removeItem(
                                                         storageKey,

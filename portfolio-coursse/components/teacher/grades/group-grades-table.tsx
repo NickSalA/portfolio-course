@@ -6,6 +6,9 @@ import * as XLSX from "xlsx";
 import { saveGroupGradeAction } from "@/app/teacher/grades/actions";
 import {
     retainGradeAttempt,
+    readGradeAttempt,
+    writeGradeAttempt,
+    removeGradeAttempt,
     type GradeAttempt,
 } from "@/lib/teacher/grade-attempt";
 import {
@@ -44,6 +47,8 @@ function latestGrade(server?: GradeRecord, local?: GradeRecord) {
 
 export function GroupGradesTable({
     courseId,
+    userId,
+    periodId,
     courseName,
     groups,
     evaluations,
@@ -51,6 +56,8 @@ export function GroupGradesTable({
     studentNames = {},
 }: {
     courseId: number;
+    userId: string;
+    periodId: number;
     courseName: string;
     groups: GroupRow[];
     evaluations: EvaluationItem[];
@@ -89,13 +96,86 @@ export function GroupGradesTable({
     const pendingRef = useRef<Record<string, GradeAttempt>>({});
     const [pendingKeys, setPendingKeys] = useState<Record<string, boolean>>({});
 
-    function clearPending(key: string) {
+    const [storageReady, setStorageReady] = useState(false);
+    const [storageError, setStorageError] = useState<string | null>(null);
+    const initializedRef = useRef(false);
+
+    useEffect(() => {
+        if (initializedRef.current) return;
+        initializedRef.current = true;
+        try {
+            const recovered: Record<string, GradeAttempt> = {};
+            for (const group of groups) {
+                for (const evaluation of evaluations) {
+                    const attempt = readGradeAttempt(sessionStorage, {
+                        userId,
+                        periodId,
+                        courseId,
+                        groupId: group.id,
+                        evaluationId: evaluation.id,
+                    });
+                    if (attempt)
+                        recovered[`${group.id}-${evaluation.id}`] = attempt;
+                }
+            }
+            pendingRef.current = recovered;
+            // Browser storage is only available after hydration.
+            // eslint-disable-next-line react-hooks/set-state-in-effect
+            setPendingKeys(
+                Object.fromEntries(
+                    Object.keys(recovered).map((key) => [key, true]),
+                ),
+            );
+            setEdits(
+                Object.fromEntries(
+                    Object.entries(recovered).map(([key, attempt]) => [
+                        key,
+                        attempt.value,
+                    ]),
+                ),
+            );
+            setErrors(
+                Object.fromEntries(
+                    Object.keys(recovered).map((key) => [
+                        key,
+                        "Hay un intento pendiente de confirmación. Reintenta con los datos originales o descártalo tras comprobar la nota.",
+                    ]),
+                ),
+            );
+            setStorageReady(true);
+        } catch {
+            setStorageError(
+                "No se pueden recuperar los intentos de notas de esta sesión. No se enviarán guardados; revisa el almacenamiento del navegador.",
+            );
+        }
+    }, [userId, periodId, courseId, groups, evaluations]);
+
+    function contextFor(key: string) {
+        const [groupId, evaluationId] = key.split("-").map(Number);
+        return { userId, periodId, courseId, groupId, evaluationId };
+    }
+
+    function clearPending(key: string, attempt = pendingRef.current[key]) {
+        if (!attempt) return true;
+        try {
+            removeGradeAttempt(
+                sessionStorage,
+                contextFor(key),
+                attempt.operationId,
+            );
+        } catch {
+            setStorageError(
+                "No se pudo eliminar el intento guardado. No se enviarán nuevos guardados; revisa el almacenamiento del navegador.",
+            );
+            return false;
+        }
         delete pendingRef.current[key];
         setPendingKeys((previous) => {
             const next = { ...previous };
             delete next[key];
             return next;
         });
+        return true;
     }
 
     const router = useRouter();
@@ -118,6 +198,7 @@ export function GroupGradesTable({
     }
 
     function discardEdit(key: string) {
+        if (inFlightRef.current.has(key)) return false;
         if (
             pendingRef.current[key] &&
             !window.confirm(
@@ -125,7 +206,7 @@ export function GroupGradesTable({
             )
         )
             return false;
-        clearPending(key);
+        if (!clearPending(key)) return false;
         clearEdit(key);
         setErrors((previous) => {
             if (!previous[key]) return previous;
@@ -162,11 +243,37 @@ export function GroupGradesTable({
             return { ok: false, error: "Ya hay un guardado en curso." };
         }
 
+        if (!storageReady || storageError) {
+            return {
+                ok: false,
+                error: "El almacenamiento de intentos no está disponible; no se envió la nota.",
+            };
+        }
+        let stored: GradeAttempt | undefined;
+        try {
+            stored = readGradeAttempt(sessionStorage, contextFor(key));
+        } catch {
+            setStorageError(
+                "No se pudo leer el intento guardado. No se envió la nota.",
+            );
+            return { ok: false, error: "No se pudo leer el intento guardado." };
+        }
         const attempt = retainGradeAttempt(
-            pendingRef.current[key],
+            stored ?? pendingRef.current[key],
             { value, revision, reason, fallbackParticipants },
             () => crypto.randomUUID(),
         );
+        try {
+            writeGradeAttempt(sessionStorage, contextFor(key), attempt);
+        } catch {
+            setStorageError(
+                "No se pudo conservar el intento. No se envió la nota.",
+            );
+            return {
+                ok: false,
+                error: "No se pudo conservar el intento; no se envió la nota.",
+            };
+        }
         pendingRef.current[key] = attempt;
         setPendingKeys((previous) => ({ ...previous, [key]: true }));
         inFlightRef.current.add(key);
@@ -195,7 +302,7 @@ export function GroupGradesTable({
             const result = await saveGroupGradeAction(form);
             if (result.grade === undefined || result.revision === undefined) {
                 if (result.conflict) {
-                    clearPending(key);
+                    clearPending(key, attempt);
                     startTransition(() => {
                         router.refresh();
                     });
@@ -223,7 +330,16 @@ export function GroupGradesTable({
             };
             setSavedGrades((previous) => ({ ...previous, [key]: record }));
             setStatus((previous) => ({ ...previous, [key]: "saved" }));
-            clearPending(key);
+            if (!clearPending(key, attempt)) {
+                setErrors((previous) => ({
+                    ...previous,
+                    [key]: "La nota fue confirmada, pero no se pudo eliminar el intento local.",
+                }));
+                return {
+                    ok: false,
+                    error: "La nota fue confirmada, pero no se pudo eliminar el intento local.",
+                };
+            }
             clearEdit(key);
             setAnnouncement(
                 result.revision > 1
@@ -364,7 +480,8 @@ export function GroupGradesTable({
         if (
             inFlightRef.current.has(key) ||
             correctionKeyRef.current === key ||
-            errors[key]
+            errors[key] ||
+            pendingRef.current[key]
         ) {
             return;
         }
@@ -427,6 +544,11 @@ export function GroupGradesTable({
 
     return (
         <div className="space-y-4">
+            {storageError && (
+                <p role="alert" className="text-sm text-danger">
+                    {storageError}
+                </p>
+            )}
             <dialog
                 ref={dialogRef}
                 aria-labelledby="grade-correction-title"
@@ -862,6 +984,10 @@ export function GroupGradesTable({
                                                             errors[key],
                                                         )}
                                                         readOnly={
+                                                            !storageReady ||
+                                                            Boolean(
+                                                                storageError,
+                                                            ) ||
                                                             legacy ||
                                                             isSaving ||
                                                             Boolean(

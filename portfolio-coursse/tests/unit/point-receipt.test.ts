@@ -3,6 +3,7 @@ import {
     pointErrorOutcome,
     pointOutcome,
     readPointReceipt,
+    samePointAttempt,
 } from "../../components/teacher/points/point-receipt";
 
 const context = "point-pending:teacher:period:course:1";
@@ -46,6 +47,17 @@ it("distinguishes database rejections from transport uncertainty", () => {
     expect(pointErrorOutcome({ code: "P0001" })).toBe("transaction");
     expect(pointErrorOutcome({ code: "57014" })).toBe("uncertain");
     expect(pointErrorOutcome({})).toBe("uncertain");
+});
+
+it("does not treat different local and server attempts as interchangeable", () => {
+    expect(samePointAttempt(attempt, { ...attempt })).toBe(true);
+    expect(samePointAttempt(attempt, { ...attempt, id: "different" })).toBe(
+        false,
+    );
+    expect(samePointAttempt(attempt, { ...attempt, points: 3 })).toBe(false);
+    expect(samePointAttempt(attempt, { ...attempt, reason: "other" })).toBe(
+        false,
+    );
 });
 
 it("does not infer success from similar movements or conflicting UUIDs", () => {

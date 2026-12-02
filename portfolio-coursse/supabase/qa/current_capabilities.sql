@@ -198,7 +198,7 @@ begin
     insert into public.point_transactions (authorized_student_id, points, reason, created_by)
     values (current_setting('qa.auth_s1_id')::bigint, 0, 'zero', current_setting('qa.teacher_a')::uuid);
     raise exception 'FAIL: zero points accepted';
-  exception when check_violation then null;
+  exception when check_violation or insufficient_privilege then null;
   end;
 end $$;
 \echo 'PASS EVA-02: void is non-destructive and idempotent; zero points rejected'
@@ -228,9 +228,17 @@ end $$;
 set local role authenticated;
 select set_config('request.jwt.claim.sub', current_setting('qa.teacher_a'), true);
 do $$
+declare
+  a bigint := current_setting('qa.auth_before_login_id')::bigint;
+  c uuid;
+  p uuid;
+  k uuid := 'a2000000-0000-4000-8000-000000000005';
 begin
-  insert into public.point_transactions (authorized_student_id, points, reason, created_by)
-  values (current_setting('qa.auth_before_login_id')::bigint, 2, 'QA before login', auth.uid());
+  select courses.public_id, periods.public_id into c, p
+    from public.authorized_students s join public.courses courses on courses.id = s.course_id
+    join public.academic_periods periods on periods.id = courses.period_id where s.id = a;
+  perform public.coordinate_point_attempt(a,c,p,'prepare',k,2,'QA before login');
+  perform public.coordinate_point_attempt(a,c,p,'confirm',k,2,'QA before login');
   if (select count(*) from public.point_transactions
       where authorized_student_id = current_setting('qa.auth_before_login_id')::bigint
         and points = 2 and reason = 'QA before login' and created_by = auth.uid() and not is_voided) <> 1 then
