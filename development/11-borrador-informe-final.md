@@ -389,17 +389,17 @@ La guía del curso (_Automatización y control de software_, s. f.) establece un
 
 ## 5.5 Organización del equipo
 
-Se prevé un equipo de cinco integrantes. Los nombres y la asignación personal de responsabilidades están pendientes; se proponen los siguientes roles funcionales:
+El equipo está organizado en cinco roles funcionales, según la asignación registrada en la documentación del proyecto.
 
-| Rol                                 | Responsabilidad principal                                                                                     | Integrante        |
-| ----------------------------------- | ------------------------------------------------------------------------------------------------------------- | ----------------- |
-| Coordinación y análisis del proceso | Organizar el trabajo, mantener el alcance y reunir las necesidades y acuerdos del caso.                       | Nombre pendiente. |
-| Diseño funcional y prototipo        | Representar los recorridos del docente y del alumno y revisar su claridad y facilidad de uso.                 | Nombre pendiente. |
-| Registro y organización académica   | Desarrollar las funciones de cursos, grupos, participación, notas y puntos.                                   | Nombre pendiente. |
-| Seguimiento y comunicación          | Desarrollar la consulta de resultados, los reclamos y el aviso al docente.                                    | Nombre pendiente. |
-| Evaluación y documentación          | Coordinar las pruebas y los indicadores, revisar la exportación y consolidar el informe y las presentaciones. | Nombre pendiente. |
+| Rol                                          | Responsabilidad principal                                                             | Integrante                           |
+| -------------------------------------------- | ------------------------------------------------------------------------------------- | ------------------------------------ |
+| R1 · Liderazgo técnico e integración         | Coordinar el equipo, mantener el alcance e integrar los recorridos.                   | Nick Emanuel Salcedo Alfaro          |
+| R2 · Experiencia e interfaces                | Diseñar y desarrollar los recorridos e interfaces docente y estudiantil.              | Roberto Pizarro                      |
+| R3 · Datos, reglas y seguridad               | Desarrollar las reglas académicas, los controles de acceso y el tratamiento de datos. | Gabriel Mathias Davalos Velazco      |
+| R4 · Calidad y evaluación                    | Organizar pruebas, revisar resultados y evaluar los recorridos.                       | Mantari Flores Fabrizio Armando      |
+| R5 · Seguimiento, comunicaciones y operación | Desarrollar reclamos, avisos y exportación y apoyar la operación.                     | Giancarlo Yamil Villavicencio Dávila |
 
-Los roles organizan la responsabilidad principal, no el trabajo exclusivo de cada integrante. Se propone revisar en conjunto los recorridos completos y los resultados de evaluación, y ajustar la distribución de tareas según el avance.
+Los roles indican responsabilidades principales, no trabajo exclusivo. La asignación se basa en [Equipo y flujo de trabajo](../docs/04-gestion/equipo-y-flujo-de-trabajo.md) y el [backlog por integrante](../docs/backlog/por-integrante.md); no implica que una persona haya realizado por sí sola todas las tareas de su área.
 
 ---
 
