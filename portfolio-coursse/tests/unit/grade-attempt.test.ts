@@ -5,6 +5,9 @@ import {
     writeGradeAttempt,
     removeGradeAttempt,
     gradeAttemptKey,
+    parseGradeRecovery,
+    selectGradeRecovery,
+    reconcileGradeReceipts,
 } from "../../lib/teacher/grade-attempt";
 
 function memoryStorage() {
@@ -34,6 +37,144 @@ const attempt = {
     reason: "Corrección",
     fallbackParticipants: ["Ana"],
 };
+
+describe("server grade recovery", () => {
+    const receipt = {
+        id: attempt.operationId,
+        grade: 0,
+        expected_revision: 2,
+        reason: "Corrección",
+        state: "pending",
+        result_revision: null,
+        acknowledged: false,
+        can_manage: true,
+        can_confirm: true,
+    };
+
+    it("reconstructs the exact server attempt without browser storage", () => {
+        expect(parseGradeRecovery(receipt)).toEqual({
+            attempt: { ...attempt, fallbackParticipants: [] },
+            state: "pending",
+            resultRevision: null,
+            acknowledged: false,
+            canManage: true,
+            canConfirm: true,
+        });
+    });
+
+    it("distinguishes an unacknowledged confirmation and a foreign owner", () => {
+        const result = parseGradeRecovery({
+            ...receipt,
+            state: "confirmed",
+            result_revision: 3,
+            can_manage: true,
+            can_confirm: false,
+        });
+        expect(result.state).toBe("confirmed");
+        expect(result.resultRevision).toBe(3);
+        expect(result.acknowledged).toBe(false);
+        expect(result.canManage).toBe(true);
+        expect(result.canConfirm).toBe(false);
+        expect(
+            parseGradeRecovery({
+                ...receipt,
+                state: "confirmed",
+                result_revision: 3,
+                acknowledged: true,
+            }).acknowledged,
+        ).toBe(true);
+    });
+
+    it("prioritizes an unseen legacy confirmation but preserves a different pending server draft", () => {
+        const pending = parseGradeRecovery(receipt);
+        const legacy = parseGradeRecovery({
+            ...receipt,
+            id: "a3000000-0000-4000-8000-000000000063",
+            state: "confirmed",
+            result_revision: 1,
+        });
+        expect(selectGradeRecovery(pending, legacy)).toEqual(legacy);
+        expect(selectGradeRecovery(legacy, pending)).toEqual(legacy);
+        expect(
+            selectGradeRecovery(pending, { ...legacy, acknowledged: true }),
+        ).toEqual(pending);
+        expect(
+            selectGradeRecovery(pending, {
+                ...legacy,
+                state: "abandoned",
+                resultRevision: null,
+            }),
+        ).toEqual(pending);
+    });
+
+    it("uses the newer reconciliation even if the same UUID was acknowledged after discovery", () => {
+        const snapshot = parseGradeRecovery({
+            ...receipt,
+            state: "confirmed",
+            result_revision: 3,
+        });
+        const latest = parseGradeRecovery({
+            ...receipt,
+            state: "confirmed",
+            result_revision: 3,
+            acknowledged: true,
+        });
+        expect(selectGradeRecovery(snapshot, latest)).toEqual(latest);
+        const pending = parseGradeRecovery(receipt);
+        const abandoned = parseGradeRecovery({
+            ...receipt,
+            state: "abandoned",
+        });
+        expect(selectGradeRecovery(pending, abandoned)).toEqual(abandoned);
+    });
+
+    it("isolates failed reconciliations and keeps each original local receipt", async () => {
+        const local = {
+            bad: attempt,
+            good: {
+                ...attempt,
+                operationId: "abcdefab-1234-1234-1234-123456789abc",
+            },
+        };
+        const snapshot = parseGradeRecovery(receipt);
+        const newer = parseGradeRecovery({
+            ...receipt,
+            id: local.good.operationId,
+            state: "confirmed",
+            result_revision: 3,
+            acknowledged: true,
+        });
+        const original = structuredClone(local);
+        const result = await reconcileGradeReceipts(
+            local,
+            { bad: snapshot, good: { ...newer, acknowledged: false } },
+            async (key) => {
+                if (key === "bad") throw new Error("operation mismatch");
+                return newer;
+            },
+        );
+        expect(result.failed).toEqual({ bad: true });
+        expect(result.recoveries.bad).toBeUndefined();
+        expect(result.recoveries.good).toEqual(newer);
+        expect(local).toEqual(original);
+    });
+
+    it("rejects inconsistent and malformed receipts rather than presenting success", () => {
+        for (const value of [
+            null,
+            {},
+            { ...receipt, grade: 21 },
+            { ...receipt, id: "invalid" },
+            { ...receipt, state: "confirmed" },
+            { ...receipt, acknowledged: true },
+            { ...receipt, state: "abandoned", result_revision: 1 },
+            { ...receipt, can_manage: undefined },
+            { ...receipt, can_confirm: undefined },
+        ]) {
+            expect(() => parseGradeRecovery(value)).toThrow();
+        }
+    });
+});
 
 describe("grade save attempts", () => {
     it("recovers the exact attempt after a remount and preserves its identity on retry", () => {

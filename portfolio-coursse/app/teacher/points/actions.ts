@@ -45,13 +45,15 @@ export async function coordinatePointAttempt(
     course: string,
     period: string,
     authorizationId: number,
-    operation: "discover" | "prepare" | "confirm" | "abandon",
+    operation: "discover" | "prepare" | "confirm" | "abandon" | "acknowledge",
     attempt?: { id: string; points: number; reason: string },
 ): Promise<{
     id: string;
     points: number;
     reason: string;
     state: string;
+    acknowledged: boolean;
+    recovery_required: boolean;
 } | null> {
     const supabase = await createClient();
     const { data, error } = await supabase.rpc("coordinate_point_attempt", {

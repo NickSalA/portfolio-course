@@ -22,7 +22,7 @@ set local role authenticated;
 select set_config('request.jwt.claims', '{"amr":[{"method":"oauth"}]}', true),
        set_config('request.jwt.claim.sub', :teacher_a, true) \g /dev/null
 select public.set_activity_performed_at(:course_a_id, :eval_a_t1_id, :'before_move') \g /dev/null
-select * from public.save_group_grade(:course_a_id, :eval_a_t1_id, :group_a1_id, 14, 0) \g /dev/null
+select * from pg_temp.qa_save_grade(:course_a_id, :eval_a_t1_id, :group_a1_id, 14, 0) \g /dev/null
 reset role;
 
 -- S3 joins A1 AFTER T1: current member, NOT historical participant.
@@ -185,4 +185,3 @@ reset role;
 
 rollback;
 \echo 'PASS REC-02: group and point claim submission, idempotent retry, privacy, and non-mutation'
-

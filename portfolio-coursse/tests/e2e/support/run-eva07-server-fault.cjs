@@ -39,7 +39,8 @@ try {
             "test",
             "--workers=1",
             "--grep",
-            "fallo servidor–Supabase",
+            process.env.EVA07_GREP ||
+                "fallo servidor–Supabase|puntos: recuperación en dos contextos|puntos: pérdida post-commit",
         ],
         { env, stdio: "inherit" },
     );

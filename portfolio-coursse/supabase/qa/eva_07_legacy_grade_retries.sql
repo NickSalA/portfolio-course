@@ -18,37 +18,42 @@ declare
   group_id bigint := current_setting('qa.group_a1_id')::bigint;
   result record;
 begin
-  -- Named arguments reflect the old RPC payload; omitting the UUID is not an idempotency key.
-  select * into strict result from public.save_group_grade(
+  -- The legacy endpoint must be absent and the underlying writer unavailable.
+  if to_regprocedure('public.save_group_grade(bigint,bigint,bigint,numeric,integer,text,uuid)') is not null
+    or has_function_privilege('authenticated', 'academic_access.save_group_grade(bigint,bigint,bigint,numeric,integer,text,uuid)', 'execute') then
+    raise exception 'FAIL: legacy grade endpoint remains accessible';
+  end if;
+  -- Distinct coordinated attempts must not be treated as replays.
+  select * into strict result from pg_temp.qa_save_grade(
     target_course_id => course, target_evaluation_id => evaluation,
     target_group_id => group_id, new_grade => 10, expected_revision => 0);
   if (result.grade, result.revision) is distinct from (10::numeric, 1) then
     raise exception 'FAIL: legacy initial save';
   end if;
   begin
-    perform public.save_group_grade(course, evaluation, group_id, 10, 0);
+    perform pg_temp.qa_save_grade(course, evaluation, group_id, 10, 0);
     raise exception 'FAIL: legacy initial retry was reported as replay';
   exception when serialization_failure then
     if sqlerrm <> 'group_grade_conflict' then raise; end if;
   end;
-  select * into strict result from public.save_group_grade(course, evaluation, group_id, 15, 1, 'Correction');
+  select * into strict result from pg_temp.qa_save_grade(course, evaluation, group_id, 15, 1, 'Correction');
   if (result.grade, result.revision) is distinct from (15::numeric, 2) then
     raise exception 'FAIL: legacy correction';
   end if;
   begin
-    perform public.save_group_grade(course, evaluation, group_id, 15, 1, 'Correction');
+    perform pg_temp.qa_save_grade(course, evaluation, group_id, 15, 1, 'Correction');
     raise exception 'FAIL: legacy correction retry was reported as replay';
   exception when serialization_failure then
     if sqlerrm <> 'group_grade_conflict' then raise; end if;
   end;
   begin
-    perform public.save_group_grade(course, evaluation, group_id, 10, 0);
+    perform pg_temp.qa_save_grade(course, evaluation, group_id, 10, 0);
     raise exception 'FAIL: stale retry overwrote correction';
   exception when serialization_failure then
     if sqlerrm <> 'group_grade_conflict' then raise; end if;
   end;
-  select * into strict result from public.save_group_grade(course, evaluation, group_id, 17, 2, 'New correction', '00000000-0000-4000-8000-000000005801');
-  select * into strict result from public.save_group_grade(course, evaluation, group_id, 17, 2, 'New correction', '00000000-0000-4000-8000-000000005801');
+  select * into strict result from pg_temp.qa_save_grade(course, evaluation, group_id, 17, 2, 'New correction', '00000000-0000-4000-8000-000000005801');
+  select * into strict result from pg_temp.qa_save_grade(course, evaluation, group_id, 17, 2, 'New correction', '00000000-0000-4000-8000-000000005801');
   if (result.grade, result.revision) is distinct from (17::numeric, 3) then
     raise exception 'FAIL: keyed replay';
   end if;

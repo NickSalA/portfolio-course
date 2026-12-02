@@ -61,6 +61,7 @@ begin
      not exists(select 1 from public.point_transactions where public_id=k and is_voided and void_reason='correction') then
     raise exception 'late replay did not preserve void';
   end if;
+  perform public.coordinate_point_attempt(a,c,p,'acknowledge',k,2,'test');
 end $$;
 -- Competing preparations converge to the existing pending attempt, even with
 -- different data. Abandonment is a barrier against delayed confirmation.
@@ -89,6 +90,7 @@ begin
   if public.coordinate_point_attempt(a,c,p,'abandon','a2000000-0000-4000-8000-000000000011',2,'legacy')->>'state' <> 'confirmed' then
     raise exception 'committed legacy movement was abandoned';
   end if;
+
   begin
     perform public.coordinate_point_attempt(a,c,p,'abandon','a2000000-0000-4000-8000-000000000011',3,'legacy');
     raise exception 'conflicting legacy movement accepted';
@@ -108,6 +110,7 @@ begin
   perform public.coordinate_point_attempt(a,c,p,'prepare',k2,5,'same');
   perform public.coordinate_point_attempt(a,c,p,'confirm',k2,5,'same');
   perform public.coordinate_point_attempt(a,c,p,'confirm',k2,5,'same');
+  perform public.coordinate_point_attempt(a,c,p,'acknowledge',k2,5,'same');
   perform public.coordinate_point_attempt(a,c,p,'prepare',k,5,'same');
   if public.coordinate_point_attempt(a,c,p,'discover') is not null then raise exception 'abandoned id reopened'; end if;
   if (select count(*) from public.point_transactions where public_id=k2) <> 1 then raise exception 'confirmation duplicated'; end if;

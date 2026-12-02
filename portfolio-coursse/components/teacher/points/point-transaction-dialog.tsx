@@ -12,7 +12,9 @@ import { VoidPointTransactionButton } from "@/components/teacher/points/void-poi
 import { formatLimaDateTime } from "@/lib/teacher/group-config";
 
 import {
+    clearAcknowledgedPointReceipts,
     readPointReceipt,
+    restoreConfirmedPoint,
     samePointAttempt,
     type PointAttempt,
 } from "./point-receipt";
@@ -61,15 +63,33 @@ export function PointTransactionDialog({
 
     const [receipt, setReceipt] = useState("");
     const [importText, setImportText] = useState("");
+    const [confirmed, setConfirmed] = useState<{
+        attempt: PointAttempt;
+        voided: boolean;
+    } | null>(null);
+    const [ready, setReady] = useState(false);
 
-    async function restore(pending: PointAttempt) {
+    async function restore(pending: PointAttempt, unacknowledged = false) {
         const outcome = await checkPointReceipt(
             course,
             period,
             student.id,
             pending,
         );
+        if (unacknowledged && outcome !== "confirmed" && outcome !== "voided")
+            throw new Error("confirmed movement unavailable");
         if (outcome === "confirmed" || outcome === "voided") {
+            if (unacknowledged) {
+                setConfirmed({
+                    attempt: pending,
+                    voided: outcome === "voided",
+                });
+                setReceipt("");
+                setMessage(
+                    "Revisa y reconoce este resultado antes de registrar otro movimiento.",
+                );
+                return;
+            }
             const stored = localStorage.getItem(storageKey);
             if (stored && samePointAttempt(JSON.parse(stored), pending))
                 localStorage.removeItem(storageKey);
@@ -110,6 +130,8 @@ export function PointTransactionDialog({
         setMessage("");
         setReceipt("");
         setImportText("");
+        setConfirmed(null);
+        setReady(false);
         submittingRef.current = false;
         setIsSubmitting(false);
         try {
@@ -119,6 +141,12 @@ export function PointTransactionDialog({
                 student.id,
                 "discover",
             );
+            if (serverPending?.state === "confirmed") {
+                await restore(serverPending, true);
+                setReady(true);
+                dialogRef.current?.showModal();
+                return;
+            }
             const legacy = sessionStorage.getItem(storageKey);
             let raw = localStorage.getItem(storageKey);
             if (legacy && !raw) {
@@ -137,6 +165,7 @@ export function PointTransactionDialog({
             if (
                 local &&
                 serverPending &&
+                serverPending.state !== "confirmed" &&
                 !samePointAttempt(local, serverPending)
             ) {
                 setMessage(
@@ -151,6 +180,7 @@ export function PointTransactionDialog({
                     "Hay otro comprobante en esta sesión. Se conservó; resuelve el comprobante local y vuelve a abrir el diálogo.",
                 );
             }
+            setReady(true);
         } catch {
             setMessage(
                 "No se pudo consultar o recuperar el intento pendiente. Comprueba la conexión y el almacenamiento del navegador; cierra y vuelve a abrir el diálogo antes de registrar puntos.",
@@ -176,10 +206,12 @@ export function PointTransactionDialog({
                 <form
                     onSubmit={async (event) => {
                         event.preventDefault();
-                        if (submittingRef.current) return;
+                        if (submittingRef.current || !ready || confirmed)
+                            return;
                         submittingRef.current = true;
                         setIsSubmitting(true);
                         let confirming = false;
+                        let confirmedByServer = false;
                         try {
                             const form = event.currentTarget;
                             const data = new FormData(form);
@@ -215,6 +247,13 @@ export function PointTransactionDialog({
                                     "prepare",
                                     { id, points, reason },
                                 );
+                                if (prepared?.state === "confirmed") {
+                                    await restore(
+                                        prepared,
+                                        prepared.recovery_required,
+                                    );
+                                    return;
+                                }
                                 if (!prepared || prepared.state !== "pending")
                                     throw new Error("attempt unavailable");
                                 await restore(prepared);
@@ -228,6 +267,13 @@ export function PointTransactionDialog({
                                 "prepare",
                                 { id, points, reason },
                             );
+                            if (prepared?.state === "confirmed") {
+                                await restore(
+                                    prepared,
+                                    prepared.recovery_required,
+                                );
+                                return;
+                            }
                             if (
                                 !prepared ||
                                 prepared.id !== id ||
@@ -253,19 +299,11 @@ export function PointTransactionDialog({
                             confirming = true;
                             const result = await registerPointTransaction(data);
                             if (result === "confirmed") {
-                                const stored = localStorage.getItem(storageKey);
-                                if (
-                                    stored &&
-                                    samePointAttempt(JSON.parse(stored), {
-                                        id,
-                                        points,
-                                        reason,
-                                    })
-                                )
-                                    localStorage.removeItem(storageKey);
-                                setReceipt("");
-                                form.reset();
-                                setMessage("El movimiento fue confirmado.");
+                                confirmedByServer = true;
+                                await restoreConfirmedPoint(
+                                    () => restore({ id, points, reason }, true),
+                                    () => setReady(false),
+                                );
                                 router.refresh();
                             } else {
                                 setMessage(
@@ -276,9 +314,11 @@ export function PointTransactionDialog({
                             }
                         } catch {
                             setMessage(
-                                confirming
-                                    ? "Se perdió la respuesta de confirmación. No se sabe si se registraron los puntos; conserva el comprobante y consulta el historial antes de reintentar el mismo intento."
-                                    : "No se pudo comprobar la preparación; no se confirmaron puntos. Comprueba la conexión, cierra y vuelve a abrir el diálogo para recuperar cualquier intento pendiente antes de continuar.",
+                                confirmedByServer
+                                    ? "El servidor confirmó el movimiento, pero no se pudo consultar su estado actual. Cierra y vuelve a abrir para recuperarlo antes de continuar."
+                                    : confirming
+                                      ? "Se perdió la respuesta de confirmación. No se sabe si se registraron los puntos; conserva el comprobante y consulta el historial antes de reintentar el mismo intento."
+                                      : "No se pudo comprobar la preparación; no se confirmaron puntos. Comprueba la conexión, cierra y vuelve a abrir el diálogo para recuperar cualquier intento pendiente antes de continuar.",
                             );
                         } finally {
                             submittingRef.current = false;
@@ -330,12 +370,88 @@ export function PointTransactionDialog({
                         </button>
                     </div>
                     <p className="mt-4 text-sm text-muted">
-                        Que no haya un intento pendiente en el servidor no
-                        demuestra que un guardado anterior desde otro
-                        dispositivo haya fallado. Comprueba el historial y
-                        conserva o recupera su comprobante antes de registrar
-                        otro movimiento.
+                        Los resultados confirmados desde la actualización y aún
+                        sin reconocer pueden recuperarse entre dispositivos
+                        mientras conserves acceso. Para movimientos anteriores,
+                        comprueba el historial o recupera su comprobante.
                     </p>
+                    {confirmed && (
+                        <div
+                            className="mt-4 rounded-xl border border-border p-4 text-sm"
+                            role="status"
+                        >
+                            <p className="font-semibold">
+                                {confirmed.voided
+                                    ? "Movimiento confirmado y posteriormente anulado"
+                                    : "Movimiento confirmado"}
+                            </p>
+                            <p>Puntos: {confirmed.attempt.points}</p>
+                            <p>
+                                Motivo:{" "}
+                                {confirmed.attempt.reason || "Sin motivo"}
+                            </p>
+                            <p className="break-all">
+                                Identificador: {confirmed.attempt.id}
+                            </p>
+                            <button
+                                type="button"
+                                disabled={isSubmitting}
+                                className="mt-2 underline disabled:opacity-60"
+                                onClick={async () => {
+                                    if (submittingRef.current) return;
+                                    submittingRef.current = true;
+                                    setIsSubmitting(true);
+                                    try {
+                                        const result =
+                                            await coordinatePointAttempt(
+                                                course,
+                                                period,
+                                                student.id,
+                                                "acknowledge",
+                                                confirmed.attempt,
+                                            );
+                                        if (
+                                            !result ||
+                                            result.id !==
+                                                confirmed.attempt.id ||
+                                            result.state !== "confirmed" ||
+                                            !result.acknowledged
+                                        )
+                                            throw new Error(
+                                                "acknowledgement uncertain",
+                                            );
+                                        setConfirmed(null);
+                                        setReady(false);
+                                        const cleared =
+                                            clearAcknowledgedPointReceipts(
+                                                [
+                                                    () => localStorage,
+                                                    () => sessionStorage,
+                                                ],
+                                                storageKey,
+                                                confirmed.attempt,
+                                            );
+                                        setMessage(
+                                            cleared
+                                                ? "Resultado reconocido. Cierra y vuelve a abrir para comprobar si hay más intentos."
+                                                : "Resultado reconocido en el servidor, pero no se pudo limpiar algún comprobante del navegador. Comprueba el almacenamiento antes de continuar.",
+                                        );
+                                        router.refresh();
+                                    } catch {
+                                        setMessage(
+                                            "No se pudo verificar el reconocimiento. Cierra y vuelve a abrir para consultar el estado antes de continuar.",
+                                        );
+                                        setReady(false);
+                                    } finally {
+                                        submittingRef.current = false;
+                                        setIsSubmitting(false);
+                                    }
+                                }}
+                            >
+                                Reconocer resultado
+                            </button>
+                        </div>
+                    )}
                     {receipt ? (
                         <label className="mt-4 block text-sm">
                             Comprobante privado (cópialo para otro dispositivo)
@@ -482,7 +598,7 @@ export function PointTransactionDialog({
                             </label>
                             <button
                                 type="submit"
-                                disabled={isSubmitting}
+                                disabled={isSubmitting || !ready || !!confirmed}
                                 className="min-h-9 self-end rounded-xl bg-accent px-4 py-2 text-sm font-semibold text-on-accent transition hover:bg-accent-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:cursor-wait disabled:opacity-60"
                             >
                                 {receipt

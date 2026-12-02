@@ -26,6 +26,7 @@ globalThis.fetch = async function (input, init) {
             if (
                 ![
                     "save_group_grade",
+                    "coordinate_grade_attempt",
                     "select_course_group_versioned",
                     "coordinate_point_attempt",
                 ].includes(config.rpc) ||
@@ -33,7 +34,10 @@ globalThis.fetch = async function (input, init) {
                 rpc !== config.rpc
             )
                 return originalFetch(input, init);
-            if (rpc === "coordinate_point_attempt") {
+            if (
+                rpc === "coordinate_point_attempt" ||
+                rpc === "coordinate_grade_attempt"
+            ) {
                 const body = JSON.parse(String(init?.body ?? "{}"));
                 if (body.operation !== (config.operation || "confirm"))
                     return originalFetch(input, init);

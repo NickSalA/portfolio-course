@@ -6,6 +6,49 @@ export function pointErrorOutcome(error: { code?: string }) {
 
 export type PointAttempt = { id: string; points: number; reason: string };
 
+export function clearMatchingPointReceipt(
+    storage: Storage,
+    key: string,
+    attempt: PointAttempt,
+): boolean {
+    try {
+        const stored = storage.getItem(key);
+        if (stored && samePointAttempt(JSON.parse(stored), attempt))
+            storage.removeItem(key);
+        return true;
+    } catch {
+        return false;
+    }
+}
+
+export function clearAcknowledgedPointReceipts(
+    storages: (() => Storage)[],
+    key: string,
+    attempt: PointAttempt,
+): boolean {
+    return storages
+        .map((getStorage) => {
+            try {
+                return clearMatchingPointReceipt(getStorage(), key, attempt);
+            } catch {
+                return false;
+            }
+        })
+        .every(Boolean);
+}
+
+export async function restoreConfirmedPoint(
+    restore: () => Promise<void>,
+    blockForm: () => void,
+): Promise<void> {
+    try {
+        await restore();
+    } catch (error) {
+        blockForm();
+        throw error;
+    }
+}
+
 export function samePointAttempt(a: PointAttempt, b: PointAttempt) {
     return a.id === b.id && a.points === b.points && a.reason === b.reason;
 }

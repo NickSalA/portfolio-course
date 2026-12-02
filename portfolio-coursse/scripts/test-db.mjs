@@ -1,7 +1,8 @@
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
-const container = process.env.PORTFOLIO_QA_DB_CONTAINER ?? "supabase_db_portfolio-course";
+const container =
+    process.env.PORTFOLIO_QA_DB_CONTAINER ?? "supabase_db_portfolio-course";
 const fixtures = fileURLToPath(new URL("../supabase/qa/.", import.meta.url));
 const pending = process.argv[2] === "--pending";
 const grp06 = process.argv[2] === "--grp-06";
@@ -46,6 +47,10 @@ try {
                 "current_capabilities.sql",
                 "eva_02_point_audit.sql",
                 "eva_02_point_replay.sql",
+                "eva_07_point_acknowledgement.sql",
+                "eva_07_effective_permissions.sql",
+                "eva_07_grade_recovery.sql",
+                "eva_07_legacy_grade_retries.sql",
                 "group_grades_rls.sql",
                 "eva_01_group_grades.sql",
                 "eva_04_student_results.sql",

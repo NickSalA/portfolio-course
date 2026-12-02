@@ -7,6 +7,10 @@ case "$source_db" in
 esac
 case "$source_db" in
   eva07_*|qa_*) ;;
+  postgres)
+    [ "${PORTFOLIO_QA_ALLOW_POSTGRES_SOURCE:-0}" = 1 ] || {
+      echo 'ERROR: postgres source requires explicit PORTFOLIO_QA_ALLOW_POSTGRES_SOURCE=1 on an isolated stack' >&2; exit 1;
+    } ;;
   *) echo 'ERROR: schema source must be an isolated eva07_* or qa_* database' >&2; exit 1 ;;
 esac
 here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)

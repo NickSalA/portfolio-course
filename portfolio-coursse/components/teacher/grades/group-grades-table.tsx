@@ -3,13 +3,19 @@
 import { useEffect, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import * as XLSX from "xlsx";
-import { saveGroupGradeAction } from "@/app/teacher/grades/actions";
+import {
+    coordinateGradeAction,
+    discoverCourseGradesAction,
+} from "@/app/teacher/grades/actions";
 import {
     retainGradeAttempt,
+    selectGradeRecovery,
+    reconcileGradeReceipts,
     readGradeAttempt,
     writeGradeAttempt,
     removeGradeAttempt,
     type GradeAttempt,
+    type GradeRecovery,
 } from "@/lib/teacher/grade-attempt";
 import {
     classifyGradeCellState,
@@ -40,6 +46,25 @@ type GroupRow = {
 type SaveOutcome =
     | { ok: true; grade: number; revision: number }
     | { ok: false; error: string; conflict?: boolean };
+
+function attemptForm(
+    courseId: number,
+    key: string,
+    operation: string,
+    attempt: GradeAttempt,
+) {
+    const [groupId, evaluationId] = key.split("-").map(Number);
+    const form = new FormData();
+    form.set("operation", operation);
+    form.set("course_id", String(courseId));
+    form.set("group_id", String(groupId));
+    form.set("evaluation_id", String(evaluationId));
+    form.set("grade", attempt.value);
+    form.set("revision", String(attempt.revision));
+    form.set("reason", attempt.reason);
+    form.set("operation_id", attempt.operationId);
+    return form;
+}
 
 function latestGrade(server?: GradeRecord, local?: GradeRecord) {
     return local && local.revision > (server?.revision ?? 0) ? local : server;
@@ -95,6 +120,12 @@ export function GroupGradesTable({
     const correctionKeyRef = useRef<string | null>(null);
     const pendingRef = useRef<Record<string, GradeAttempt>>({});
     const [pendingKeys, setPendingKeys] = useState<Record<string, boolean>>({});
+    const [reconciliationIssues, setReconciliationIssues] = useState<
+        Record<string, boolean>
+    >({});
+    const [recoveries, setRecoveries] = useState<Record<string, GradeRecovery>>(
+        {},
+    );
 
     const [storageReady, setStorageReady] = useState(false);
     const [storageError, setStorageError] = useState<string | null>(null);
@@ -142,7 +173,72 @@ export function GroupGradesTable({
                     ]),
                 ),
             );
-            setStorageReady(true);
+            void (async () => {
+                try {
+                    const batch = await discoverCourseGradesAction(courseId);
+                    if (batch.error || !batch.recoveries)
+                        throw new Error(batch.error);
+                    const { recoveries: serverRecoveries, failed } =
+                        await reconcileGradeReceipts(
+                            recovered,
+                            batch.recoveries,
+                            async (key, attempt) => {
+                                const result = await coordinateGradeAction(
+                                    attemptForm(
+                                        courseId,
+                                        key,
+                                        "prepare",
+                                        attempt,
+                                    ),
+                                );
+                                if (result.error || !result.recovery)
+                                    throw new Error(result.error);
+                                return result.recovery;
+                            },
+                        );
+                    setReconciliationIssues(failed);
+                    for (const [key, receipt] of Object.entries(
+                        serverRecoveries,
+                    ))
+                        recovered[key] = receipt.attempt;
+                    pendingRef.current = recovered;
+                    setRecoveries(serverRecoveries);
+                    setPendingKeys(
+                        Object.fromEntries(
+                            Object.keys(recovered).map((key) => [key, true]),
+                        ),
+                    );
+                    setEdits(
+                        Object.fromEntries(
+                            Object.entries(recovered).map(([key, attempt]) => [
+                                key,
+                                attempt.value,
+                            ]),
+                        ),
+                    );
+                    setErrors(
+                        Object.fromEntries(
+                            Object.keys(recovered).map((key) => [
+                                key,
+                                failed[key]
+                                    ? `No se pudo conciliar el comprobante ${recovered[key].operationId}. Se conserva sin cambios. Reintenta la comprobación; si persiste, revisa el historial y contacta a soporte antes de descartarlo.`
+                                    : serverRecoveries[key]?.state ===
+                                        "confirmed"
+                                      ? `Nota ${serverRecoveries[key].attempt.value} confirmada (revisión ${serverRecoveries[key].resultRevision}). ${serverRecoveries[key].acknowledged ? "Ya fue reconocida; cierra el comprobante para continuar." : "Reconócela para continuar."}`
+                                      : serverRecoveries[key]?.canConfirm ===
+                                          false
+                                        ? "El intento pertenece al docente anterior. Puedes abandonarlo, pero no confirmarlo en su nombre."
+                                        : "Hay un intento pendiente. Confirma o abandona antes de editar.",
+                            ]),
+                        ),
+                    );
+                    setStorageReady(true);
+                } catch {
+                    setStorageError(
+                        "No se pudo comprobar la recuperación de notas. Recarga para reintentar; no se enviarán guardados.",
+                    );
+                }
+            })();
         } catch {
             setStorageError(
                 "No se pueden recuperar los intentos de notas de esta sesión. No se enviarán guardados; revisa el almacenamiento del navegador.",
@@ -157,25 +253,44 @@ export function GroupGradesTable({
 
     function clearPending(key: string, attempt = pendingRef.current[key]) {
         if (!attempt) return true;
+        let remaining: GradeAttempt | undefined;
         try {
-            removeGradeAttempt(
-                sessionStorage,
-                contextFor(key),
-                attempt.operationId,
-            );
+            const stored = readGradeAttempt(sessionStorage, contextFor(key));
+            if (stored && stored.operationId !== attempt.operationId)
+                remaining = stored;
+            else
+                removeGradeAttempt(
+                    sessionStorage,
+                    contextFor(key),
+                    attempt.operationId,
+                );
         } catch {
             setStorageError(
                 "No se pudo eliminar el intento guardado. No se enviarán nuevos guardados; revisa el almacenamiento del navegador.",
             );
             return false;
         }
-        delete pendingRef.current[key];
-        setPendingKeys((previous) => {
+        if (remaining) pendingRef.current[key] = remaining;
+        else delete pendingRef.current[key];
+        setRecoveries((previous) => {
             const next = { ...previous };
             delete next[key];
             return next;
         });
-        return true;
+        setPendingKeys((previous) => {
+            const next = { ...previous };
+            if (remaining) next[key] = true;
+            else delete next[key];
+            return next;
+        });
+        if (remaining) {
+            setEdits((previous) => ({ ...previous, [key]: remaining.value }));
+            setErrors((previous) => ({
+                ...previous,
+                [key]: "Hay otro comprobante local sin resolver. Reintenta o abandónalo antes de editar.",
+            }));
+        }
+        return !remaining;
     }
 
     const router = useRouter();
@@ -198,14 +313,18 @@ export function GroupGradesTable({
     }
 
     function discardEdit(key: string) {
-        if (inFlightRef.current.has(key)) return false;
-        if (
-            pendingRef.current[key] &&
-            !window.confirm(
-                "El guardado podría haberse confirmado. Si descartas el intento, comprueba la nota antes de iniciar otro. ¿Descartar?",
-            )
-        )
+        if (inFlightRef.current.has(key) || reconciliationIssues[key])
             return false;
+        if (pendingRef.current[key]) {
+            if (
+                window.confirm(
+                    "El intento puede haberse confirmado. Se comprobará en el servidor antes de abandonarlo. ¿Continuar?",
+                )
+            ) {
+                void resolveAttempt(key, "abandon");
+            }
+            return false;
+        }
         if (!clearPending(key)) return false;
         clearEdit(key);
         setErrors((previous) => {
@@ -221,6 +340,124 @@ export function GroupGradesTable({
             return next;
         });
         return true;
+    }
+
+    function showRecovery(key: string, recovery: GradeRecovery) {
+        pendingRef.current[key] = recovery.attempt;
+        setPendingKeys((previous) => ({ ...previous, [key]: true }));
+        setRecoveries((previous) => ({ ...previous, [key]: recovery }));
+        setEdits((previous) => ({
+            ...previous,
+            [key]: recovery.attempt.value,
+        }));
+        setErrors((previous) => ({
+            ...previous,
+            [key]: !recovery.canManage
+                ? "Este intento pertenece a otro docente. Es necesario restablecer su acceso o resolverlo por una vía administrativa autorizada."
+                : recovery.state === "confirmed"
+                  ? `Nota ${recovery.attempt.value} confirmada (revisión ${recovery.resultRevision}). ${recovery.acknowledged ? "Ya fue reconocida; cierra el comprobante para continuar." : "Reconócela para continuar."}`
+                  : !recovery.canConfirm
+                    ? "El intento pertenece al docente anterior. Puedes abandonarlo, pero no confirmarlo en su nombre."
+                    : "Hay un intento pendiente. Confirma o abandona antes de editar.",
+        }));
+    }
+
+    async function retryReconciliation(key: string) {
+        const attempt = pendingRef.current[key];
+        if (!attempt || inFlightRef.current.has(key)) return;
+        inFlightRef.current.add(key);
+        setStatus((previous) => ({ ...previous, [key]: "saving" }));
+        try {
+            const result = await coordinateGradeAction(
+                attemptForm(courseId, key, "prepare", attempt),
+            );
+            if (result.error || !result.recovery) throw new Error(result.error);
+            const next = await coordinateGradeAction(
+                attemptForm(courseId, key, "discover", attempt),
+            );
+            if (next.error || next.recovery === undefined)
+                throw new Error(next.error);
+            showRecovery(
+                key,
+                selectGradeRecovery(
+                    next.recovery ?? undefined,
+                    result.recovery,
+                ),
+            );
+            setReconciliationIssues((previous) => {
+                const copy = { ...previous };
+                delete copy[key];
+                return copy;
+            });
+        } catch {
+            setErrors((previous) => ({
+                ...previous,
+                [key]: `No se pudo conciliar el comprobante ${attempt.operationId}. Se conserva sin cambios. Reintenta la comprobación; si persiste, revisa el historial y contacta a soporte antes de descartarlo.`,
+            }));
+        } finally {
+            inFlightRef.current.delete(key);
+            setStatus((previous) => {
+                const copy = { ...previous };
+                delete copy[key];
+                return copy;
+            });
+        }
+    }
+
+    async function resolveAttempt(
+        key: string,
+        operation: "abandon" | "acknowledge",
+    ) {
+        const attempt = pendingRef.current[key];
+        if (!attempt || inFlightRef.current.has(key)) return;
+        inFlightRef.current.add(key);
+        setStatus((previous) => ({ ...previous, [key]: "saving" }));
+        try {
+            const result = await coordinateGradeAction(
+                attemptForm(courseId, key, operation, attempt),
+            );
+            if (result.error || !result.recovery)
+                throw new Error(result.error ?? "Respuesta inválida");
+            const recovery = result.recovery;
+            if (
+                recovery.attempt.operationId !== attempt.operationId ||
+                (recovery.state === "confirmed" && !recovery.acknowledged)
+            ) {
+                showRecovery(key, recovery);
+                return;
+            }
+            if (recovery.state !== "abandoned" && !recovery.acknowledged) {
+                showRecovery(key, recovery);
+                return;
+            }
+            const next = await coordinateGradeAction(
+                attemptForm(courseId, key, "discover", attempt),
+            );
+            if (next.error || next.recovery === undefined)
+                throw new Error(next.error);
+            if (clearPending(key, attempt)) {
+                clearEdit(key);
+                setErrors((previous) => {
+                    const next = { ...previous };
+                    delete next[key];
+                    return next;
+                });
+            }
+            if (next.recovery) showRecovery(key, next.recovery);
+            startTransition(() => router.refresh());
+        } catch {
+            setErrors((previous) => ({
+                ...previous,
+                [key]: "Resultado incierto. Reintenta la misma acción para comprobarlo.",
+            }));
+        } finally {
+            inFlightRef.current.delete(key);
+            setStatus((previous) => {
+                const next = { ...previous };
+                delete next[key];
+                return next;
+            });
+        }
     }
 
     async function saveGrade({
@@ -242,6 +479,12 @@ export function GroupGradesTable({
         if (inFlightRef.current.has(key)) {
             return { ok: false, error: "Ya hay un guardado en curso." };
         }
+        if (reconciliationIssues[key]) {
+            return {
+                ok: false,
+                error: "Primero comprueba el comprobante pendiente.",
+            };
+        }
 
         if (!storageReady || storageError) {
             return {
@@ -259,12 +502,13 @@ export function GroupGradesTable({
             return { ok: false, error: "No se pudo leer el intento guardado." };
         }
         const attempt = retainGradeAttempt(
-            stored ?? pendingRef.current[key],
+            pendingRef.current[key] ?? stored,
             { value, revision, reason, fallbackParticipants },
             () => crypto.randomUUID(),
         );
         try {
-            writeGradeAttempt(sessionStorage, contextFor(key), attempt);
+            if (!stored || stored.operationId === attempt.operationId)
+                writeGradeAttempt(sessionStorage, contextFor(key), attempt);
         } catch {
             setStorageError(
                 "No se pudo conservar el intento. No se envió la nota.",
@@ -289,71 +533,77 @@ export function GroupGradesTable({
         });
         setStatus((previous) => ({ ...previous, [key]: "saving" }));
 
-        const form = new FormData();
-        form.set("course_id", String(courseId));
-        form.set("group_id", String(group.id));
-        form.set("evaluation_id", String(evaluation.id));
-        form.set("grade", attempt.value);
-        form.set("revision", String(attempt.revision));
-        form.set("reason", attempt.reason);
-        form.set("operation_id", attempt.operationId);
-
         try {
-            const result = await saveGroupGradeAction(form);
-            if (result.grade === undefined || result.revision === undefined) {
-                if (result.conflict) {
-                    clearPending(key, attempt);
-                    startTransition(() => {
-                        router.refresh();
-                    });
-                }
-                const errorMessage =
-                    result.error ?? "No se pudo confirmar el guardado.";
-                setErrors((previous) => ({ ...previous, [key]: errorMessage }));
-                setStatus((previous) => {
-                    const next = { ...previous };
-                    delete next[key];
-                    return next;
-                });
-                return {
-                    ok: false,
-                    error: errorMessage,
-                    conflict: result.conflict,
-                };
-            }
-
-            const record: GradeRecord = {
-                evaluation_id: evaluation.id,
-                grade: result.grade,
-                revision: result.revision,
-                participants: attempt.fallbackParticipants,
-            };
-            setSavedGrades((previous) => ({ ...previous, [key]: record }));
-            setStatus((previous) => ({ ...previous, [key]: "saved" }));
-            if (!clearPending(key, attempt)) {
-                setErrors((previous) => ({
-                    ...previous,
-                    [key]: "La nota fue confirmada, pero no se pudo eliminar el intento local.",
-                }));
-                return {
-                    ok: false,
-                    error: "La nota fue confirmada, pero no se pudo eliminar el intento local.",
-                };
-            }
-            clearEdit(key);
-            setAnnouncement(
-                result.revision > 1
-                    ? `Corrección confirmada (${result.grade}) para ${group.name} en ${evaluation.name}. Se actualizará la nota vigente.`
-                    : `Registro confirmado (${result.grade}) para ${group.name} en ${evaluation.name}. Se actualizará la nota vigente.`,
+            let result = await coordinateGradeAction(
+                attemptForm(courseId, key, "prepare", attempt),
             );
-            startTransition(() => {
-                router.refresh();
-            });
-            return {
-                ok: true,
-                grade: result.grade,
-                revision: result.revision,
-            };
+            if (result.error || !result.recovery) {
+                const message =
+                    result.error ?? "No se pudo preparar el intento.";
+                setErrors((previous) => ({ ...previous, [key]: message }));
+                return { ok: false, error: message, conflict: result.conflict };
+            }
+            let recovery = result.recovery;
+            if (
+                recovery.attempt.operationId !== attempt.operationId ||
+                !recovery.canManage
+            ) {
+                showRecovery(key, recovery);
+                return {
+                    ok: false,
+                    error: "Resuelve el intento anterior antes de continuar.",
+                };
+            }
+            if (recovery.state === "pending") {
+                result = await coordinateGradeAction(
+                    attemptForm(courseId, key, "confirm", attempt),
+                );
+                if (result.error || !result.recovery) {
+                    const message =
+                        result.error ?? "No se pudo confirmar el intento.";
+                    setErrors((previous) => ({ ...previous, [key]: message }));
+                    return {
+                        ok: false,
+                        error: message,
+                        conflict: result.conflict,
+                    };
+                }
+                recovery = result.recovery;
+            }
+            if (recovery.state === "abandoned") {
+                if (clearPending(key, attempt)) clearEdit(key);
+                return {
+                    ok: false,
+                    error: "El intento fue abandonado; revisa la nota antes de crear otro.",
+                };
+            }
+            if (
+                recovery.state !== "confirmed" ||
+                recovery.resultRevision === null
+            ) {
+                throw new Error("Respuesta de confirmación inválida");
+            }
+            const grade = Number(recovery.attempt.value);
+            const savedRevision = recovery.resultRevision;
+            setSavedGrades((previous) => ({
+                ...previous,
+                [key]: {
+                    evaluation_id: evaluation.id,
+                    grade,
+                    revision: savedRevision,
+                    participants: attempt.fallbackParticipants,
+                },
+            }));
+            if (recovery.acknowledged) {
+                if (clearPending(key, attempt)) clearEdit(key);
+            } else {
+                showRecovery(key, recovery);
+            }
+            setAnnouncement(
+                `Nota ${grade} confirmada para ${group.name} en ${evaluation.name}, revisión ${savedRevision}. Reconoce el resultado para continuar.`,
+            );
+            startTransition(() => router.refresh());
+            return { ok: true, grade, revision: savedRevision };
         } catch {
             const errorMessage =
                 "Confirmación incierta. Tu borrador se conserva. Reintenta con los mismos datos para verificar el guardado.";
@@ -366,6 +616,11 @@ export function GroupGradesTable({
             return { ok: false, error: errorMessage };
         } finally {
             inFlightRef.current.delete(key);
+            setStatus((previous) => {
+                const next = { ...previous };
+                delete next[key];
+                return next;
+            });
         }
     }
 
@@ -383,7 +638,7 @@ export function GroupGradesTable({
 
     function cancelCorrection() {
         const targetKey = correction?.key;
-        if (targetKey && !discardEdit(targetKey)) return;
+        if (targetKey && !pendingRef.current[targetKey]) discardEdit(targetKey);
         closeCorrection(targetKey);
     }
 
@@ -417,6 +672,10 @@ export function GroupGradesTable({
         const legacy = current?.revision === 0 && current.grade !== null;
         if (legacy || inFlightRef.current.has(key)) return;
         const pending = pendingRef.current[key];
+        if (reconciliationIssues[key]) {
+            await retryReconciliation(key);
+            return;
+        }
         if (pending) {
             await saveGrade({ group, evaluation, ...pending });
             return;
@@ -1188,7 +1447,21 @@ export function GroupGradesTable({
                                                             <button
                                                                 type="button"
                                                                 disabled={
-                                                                    isSaving
+                                                                    isSaving ||
+                                                                    recoveries[
+                                                                        key
+                                                                    ]
+                                                                        ?.canManage ===
+                                                                        false ||
+                                                                    (recoveries[
+                                                                        key
+                                                                    ]?.state ===
+                                                                        "pending" &&
+                                                                        recoveries[
+                                                                            key
+                                                                        ]
+                                                                            ?.canConfirm ===
+                                                                            false)
                                                                 }
                                                                 onMouseDown={(
                                                                     event,
@@ -1196,21 +1469,62 @@ export function GroupGradesTable({
                                                                     event.preventDefault()
                                                                 }
                                                                 onClick={() =>
-                                                                    void submitCell(
-                                                                        group,
-                                                                        ev,
-                                                                        current,
-                                                                        snapshot.names,
-                                                                    )
+                                                                    recoveries[
+                                                                        key
+                                                                    ]?.state ===
+                                                                    "confirmed"
+                                                                        ? void resolveAttempt(
+                                                                              key,
+                                                                              "acknowledge",
+                                                                          )
+                                                                        : void submitCell(
+                                                                              group,
+                                                                              ev,
+                                                                              current,
+                                                                              snapshot.names,
+                                                                          )
                                                                 }
                                                                 className="min-h-8 rounded-lg border border-border bg-surface px-2.5 py-1 text-xs font-medium text-foreground transition hover:border-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
                                                             >
-                                                                Reintentar
+                                                                {reconciliationIssues[
+                                                                    key
+                                                                ]
+                                                                    ? "Comprobar comprobante"
+                                                                    : recoveries[
+                                                                            key
+                                                                        ]
+                                                                            ?.state ===
+                                                                        "confirmed"
+                                                                      ? recoveries[
+                                                                            key
+                                                                        ]
+                                                                            .acknowledged
+                                                                          ? "Cerrar comprobante"
+                                                                          : "Reconocer confirmación"
+                                                                      : pendingKeys[
+                                                                              key
+                                                                          ]
+                                                                        ? "Confirmar / reintentar"
+                                                                        : "Reintentar"}
                                                             </button>
                                                             <button
                                                                 type="button"
                                                                 disabled={
-                                                                    isSaving
+                                                                    isSaving ||
+                                                                    Boolean(
+                                                                        reconciliationIssues[
+                                                                            key
+                                                                        ],
+                                                                    ) ||
+                                                                    recoveries[
+                                                                        key
+                                                                    ]?.state ===
+                                                                        "confirmed" ||
+                                                                    recoveries[
+                                                                        key
+                                                                    ]
+                                                                        ?.canManage ===
+                                                                        false
                                                                 }
                                                                 onMouseDown={(
                                                                     event,
@@ -1224,7 +1538,11 @@ export function GroupGradesTable({
                                                                 }
                                                                 className="min-h-8 rounded-lg border border-border bg-surface px-2.5 py-1 text-xs font-medium text-muted transition hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
                                                             >
-                                                                Descartar
+                                                                {pendingKeys[
+                                                                    key
+                                                                ]
+                                                                    ? "Abandonar intento"
+                                                                    : "Descartar"}
                                                             </button>
                                                         </div>
                                                     </div>

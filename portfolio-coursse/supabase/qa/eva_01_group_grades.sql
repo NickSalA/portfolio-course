@@ -25,7 +25,7 @@ declare
   invalid numeric;
 begin
   begin
-    perform public.save_group_grade(course, old_evaluation, a1, 16, 0);
+    perform pg_temp.qa_save_grade(course, old_evaluation, a1, 16, 0);
     raise exception 'FAIL: legacy grade edited';
   exception when check_violation then
     if sqlerrm <> 'group_grade_legacy_unverified' then raise; end if;
@@ -37,13 +37,13 @@ begin
     if sqlerrm <> 'graded_activity_cannot_be_deleted' then raise; end if;
   end;
   begin
-    perform public.save_group_grade(course, evaluation, a1, 0, 0);
+    perform pg_temp.qa_save_grade(course, evaluation, a1, 0, 0);
     raise exception 'FAIL: undated activity graded';
   exception when null_value_not_allowed then null; end;
 
   perform public.set_activity_performed_at(course, evaluation, current_setting('qa.before_move')::timestamptz);
   begin
-    perform public.save_group_grade(course, evaluation, a2, 5, 0);
+    perform pg_temp.qa_save_grade(course, evaluation, a2, 5, 0);
     raise exception 'FAIL: empty historical group graded';
   exception when check_violation then
     if sqlerrm <> 'group_grade_participants_empty' then raise; end if;
@@ -51,7 +51,7 @@ begin
 
   foreach invalid in array array[-0.01, 20.01, 12.345, 'NaN'::numeric, 'Infinity'::numeric, null] loop
     begin
-      perform public.save_group_grade(course, evaluation, a1, invalid, 0);
+      perform pg_temp.qa_save_grade(course, evaluation, a1, invalid, 0);
       raise exception 'FAIL: invalid grade accepted: %', invalid;
     exception when invalid_parameter_value then null; end;
   end loop;
@@ -59,61 +59,61 @@ begin
     raise exception 'FAIL: pending row changed';
   end if;
 
-  select * into strict result from public.save_group_grade(course, evaluation, a1, 0, 0, null, '00000000-0000-4000-8000-000000000001');
+  select * into strict result from pg_temp.qa_save_grade(course, evaluation, a1, 0, 0, null, '00000000-0000-4000-8000-000000000001');
   if (result.grade, result.revision) is distinct from (0::numeric, 1) then
     raise exception 'FAIL: first save did not return zero and revision one';
   end if;
-  select * into strict result from public.save_group_grade(course, evaluation, a1, 0.00, 0, null, '00000000-0000-4000-8000-000000000001');
+  select * into strict result from pg_temp.qa_save_grade(course, evaluation, a1, 0.00, 0, null, '00000000-0000-4000-8000-000000000001');
   if result.revision <> 1 then raise exception 'FAIL: replay duplicated initial grade'; end if;
   begin
-    perform public.save_group_grade(course, evaluation, a1, 20, 1, E'\t\n');
+    perform pg_temp.qa_save_grade(course, evaluation, a1, 20, 1, E'\t\n');
     raise exception 'FAIL: correction without reason accepted';
   exception when invalid_parameter_value then null; end;
-  select * into strict result from public.save_group_grade(course, evaluation, a1, 20, 1, '  Corrected score  ', '00000000-0000-4000-8000-000000000002');
+  select * into strict result from pg_temp.qa_save_grade(course, evaluation, a1, 20, 1, '  Corrected score  ', '00000000-0000-4000-8000-000000000002');
   if (result.grade, result.revision) is distinct from (20::numeric, 2) then
     raise exception 'FAIL: correction did not return 20 and revision two';
   end if;
-  select * into strict result from public.save_group_grade(course, evaluation, a1, 20.00, 1, 'Corrected score', '00000000-0000-4000-8000-000000000002');
+  select * into strict result from pg_temp.qa_save_grade(course, evaluation, a1, 20.00, 1, 'Corrected score', '00000000-0000-4000-8000-000000000002');
   if result.revision <> 2 then raise exception 'FAIL: same value duplicated the correction'; end if;
-  select * into strict result from public.save_group_grade(course, evaluation, a1, 0, 0, null, '00000000-0000-4000-8000-000000000001');
+  select * into strict result from pg_temp.qa_save_grade(course, evaluation, a1, 0, 0, null, '00000000-0000-4000-8000-000000000001');
   if (result.grade, result.revision) is distinct from (0::numeric, 1) then
     raise exception 'FAIL: earlier operation cannot be verified after a correction';
   end if;
   begin
-    perform public.save_group_grade(course, evaluation, a1, 1, 0, null, '00000000-0000-4000-8000-000000000001');
+    perform pg_temp.qa_save_grade(course, evaluation, a1, 1, 0, null, '00000000-0000-4000-8000-000000000001');
     raise exception 'FAIL: operation ID reused with different grade';
   exception when invalid_parameter_value then
     if sqlerrm <> 'group_grade_operation_mismatch' then raise; end if;
   end;
 
   begin
-    perform public.save_group_grade(course, evaluation, a1, 20, 1, 'Other reason', '00000000-0000-4000-8000-000000000002');
+    perform pg_temp.qa_save_grade(course, evaluation, a1, 20, 1, 'Other reason', '00000000-0000-4000-8000-000000000002');
     raise exception 'FAIL: operation ID reused with different payload';
   exception when invalid_parameter_value then
     if sqlerrm <> 'group_grade_operation_mismatch' then raise; end if;
   end;
   begin
-    perform public.save_group_grade(course, evaluation, a1, 20, 1, 'Corrected score');
+    perform pg_temp.qa_save_grade(course, evaluation, a1, 20, 1, 'Corrected score');
     raise exception 'FAIL: distinct operation reported as replay';
   exception when serialization_failure then null; end;
   begin
-    perform public.save_group_grade(course, evaluation, a1, 20, 1, 'Other reason');
+    perform pg_temp.qa_save_grade(course, evaluation, a1, 20, 1, 'Other reason');
     raise exception 'FAIL: different correction reported as replay';
   exception when serialization_failure then null; end;
   begin
-    perform public.save_group_grade(course, evaluation, a1, 20, 0);
+    perform pg_temp.qa_save_grade(course, evaluation, a1, 20, 0);
     raise exception 'FAIL: stale initial save reported as replay';
   exception when serialization_failure then null; end;
   begin
-    perform public.save_group_grade(course, evaluation, a1, 18.25, 1, 'Stale correction');
+    perform pg_temp.qa_save_grade(course, evaluation, a1, 18.25, 1, 'Stale correction');
     raise exception 'FAIL: stale revision overwrote the grade';
   exception when serialization_failure then null; end;
   begin
-    perform public.save_group_grade(course, evaluation, current_setting('qa.group_b1_id')::bigint, 12, 0);
+    perform pg_temp.qa_save_grade(course, evaluation, current_setting('qa.group_b1_id')::bigint, 12, 0);
     raise exception 'FAIL: foreign group accepted';
   exception when no_data_found then null; end;
   begin
-    perform public.save_group_grade(course, current_setting('qa.eval_b_t1_id')::bigint, a1, 12, 0);
+    perform pg_temp.qa_save_grade(course, current_setting('qa.eval_b_t1_id')::bigint, a1, 12, 0);
     raise exception 'FAIL: foreign evaluation accepted';
   exception when no_data_found then null; end;
 
@@ -147,7 +147,7 @@ begin
   if exists (select 1 from public.list_group_grades_with_participants(current_setting('qa.course_a_id')::bigint)) then
     raise exception 'FAIL: foreign teacher could read historical recipients';
   end if;
-  perform public.save_group_grade(current_setting('qa.course_a_id')::bigint, current_setting('qa.eval_a_t2_id')::bigint,
+  perform pg_temp.qa_save_grade(current_setting('qa.course_a_id')::bigint, current_setting('qa.eval_a_t2_id')::bigint,
     current_setting('qa.group_a1_id')::bigint, 18, 2, 'Unauthorized');
   raise exception 'FAIL: foreign teacher could write';
 exception when insufficient_privilege then null;
@@ -160,7 +160,7 @@ begin
   if exists (select 1 from public.list_group_grades_with_participants(current_setting('qa.course_a_id')::bigint)) then
     raise exception 'FAIL: student could read historical recipients';
   end if;
-  perform public.save_group_grade(current_setting('qa.course_a_id')::bigint, current_setting('qa.eval_a_t2_id')::bigint,
+  perform pg_temp.qa_save_grade(current_setting('qa.course_a_id')::bigint, current_setting('qa.eval_a_t2_id')::bigint,
     current_setting('qa.group_a1_id')::bigint, 18, 2, 'Unauthorized');
   raise exception 'FAIL: student could write';
 exception when insufficient_privilege then null;
@@ -187,7 +187,7 @@ begin
     is distinct from array[current_setting('qa.enrollment_s1_id')::bigint, current_setting('qa.enrollment_s2_id')::bigint] then
     raise exception 'FAIL: historical participants changed';
   end if;
-  if has_function_privilege('anon', 'public.save_group_grade(bigint,bigint,bigint,numeric,integer,text,uuid)', 'EXECUTE')
+  if has_function_privilege('anon', 'public.coordinate_grade_attempt(bigint,bigint,bigint,text,uuid,numeric,integer,text)', 'EXECUTE')
     or has_function_privilege('anon', 'public.list_group_grades_with_participants(bigint)', 'EXECUTE') then
     raise exception 'FAIL: anonymous can execute the grade RPC';
   end if;
@@ -205,7 +205,7 @@ declare
 begin
   perform public.set_activity_performed_at(course, evaluation, current_setting('qa.before_move')::timestamptz);
   begin
-    perform public.save_group_grade(course, evaluation, current_setting('qa.group_a1_id')::bigint, 14, 0);
+    perform pg_temp.qa_save_grade(course, evaluation, current_setting('qa.group_a1_id')::bigint, 14, 0);
     raise exception 'FAIL: unresolved authorization silently skipped';
   exception when check_violation then
     if sqlerrm <> 'group_grade_participants_unknown' then raise; end if;

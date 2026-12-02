@@ -26,8 +26,8 @@ select public.set_activity_performed_at(:course_a_id, :legacy_id, :'before_move'
 
 -- Confirm explicit zero on A1/T1 (S1 and S2 were in A1 before S1 moved to A2)
 -- and grade A2/T2 as 12.25 (S1 is in A2 at move_at; A1/T2 stays pending).
-select * from public.save_group_grade(:course_a_id, :eval_a_t1_id, :group_a1_id, 0, 0) \g /dev/null
-select * from public.save_group_grade(:course_a_id, :eval_a_t2_id, :group_a2_id, 12.25, 0) \g /dev/null
+select * from pg_temp.qa_save_grade(:course_a_id, :eval_a_t1_id, :group_a1_id, 0, 0) \g /dev/null
+select * from pg_temp.qa_save_grade(:course_a_id, :eval_a_t2_id, :group_a2_id, 12.25, 0) \g /dev/null
 reset role;
 
 -- Student S3 joins A1 AFTER T1: must NOT inherit A1's T1 grade via current group_id.
@@ -103,7 +103,7 @@ end;
 $$;
 
 -- Correct A1/T1 from 0 to 18.50: both S1 (now in A2) and S2 must receive 18.50 at revision 2.
-select * from public.save_group_grade(:course_a_id, :eval_a_t1_id, :group_a1_id, 18.50, 1, 'EXP-03 correction') \g /dev/null
+select * from pg_temp.qa_save_grade(:course_a_id, :eval_a_t1_id, :group_a1_id, 18.50, 1, 'EXP-03 correction') \g /dev/null
 do $$
 declare
   course_a bigint := current_setting('qa.course_a_id')::bigint;
@@ -189,4 +189,3 @@ reset role;
 
 rollback;
 \echo 'PASS EXP-03: historical export attributions, zero/pending/corrections, repeatability, and access control'
-

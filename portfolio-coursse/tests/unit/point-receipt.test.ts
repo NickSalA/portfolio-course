@@ -1,8 +1,11 @@
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import {
+    clearAcknowledgedPointReceipts,
+    clearMatchingPointReceipt,
     pointErrorOutcome,
     pointOutcome,
     readPointReceipt,
+    restoreConfirmedPoint,
     samePointAttempt,
 } from "../../components/teacher/points/point-receipt";
 
@@ -58,6 +61,90 @@ it("does not treat different local and server attempts as interchangeable", () =
     expect(samePointAttempt(attempt, { ...attempt, reason: "other" })).toBe(
         false,
     );
+});
+
+it("handles storage failures without changing the acknowledged server result", () => {
+    const storage = {
+        getItem: vi.fn(() => {
+            throw new Error("denied");
+        }),
+        removeItem: vi.fn(),
+    } as unknown as Storage;
+    expect(clearMatchingPointReceipt(storage, context, attempt)).toBe(false);
+    expect(storage.removeItem).not.toHaveBeenCalled();
+    const other = {
+        getItem: () => JSON.stringify({ ...attempt, id: "other" }),
+        removeItem: vi.fn(),
+    } as unknown as Storage;
+    expect(clearMatchingPointReceipt(other, context, attempt)).toBe(true);
+    expect(other.removeItem).not.toHaveBeenCalled();
+});
+
+it("clears matching acknowledged receipts in both storages, preserving different attempts", () => {
+    const local = {
+        getItem: vi.fn(() => JSON.stringify(attempt)),
+        removeItem: vi.fn(),
+    } as unknown as Storage;
+    const session = {
+        getItem: vi.fn(() => JSON.stringify(attempt)),
+        removeItem: vi.fn(),
+    } as unknown as Storage;
+    expect(
+        clearAcknowledgedPointReceipts(
+            [() => local, () => session],
+            context,
+            attempt,
+        ),
+    ).toBe(true);
+    expect(local.removeItem).toHaveBeenCalledWith(context);
+    expect(session.removeItem).toHaveBeenCalledWith(context);
+
+    vi.mocked(session.getItem).mockReturnValue(
+        JSON.stringify({ ...attempt, id: "other" }),
+    );
+    vi.mocked(session.removeItem).mockClear();
+    expect(
+        clearAcknowledgedPointReceipts(
+            [() => local, () => session],
+            context,
+            attempt,
+        ),
+    ).toBe(true);
+    expect(session.removeItem).not.toHaveBeenCalled();
+});
+
+it("attempts both storage cleanups even when one is inaccessible", () => {
+    const session = {
+        getItem: () => JSON.stringify(attempt),
+        removeItem: vi.fn(),
+    } as unknown as Storage;
+    expect(
+        clearAcknowledgedPointReceipts(
+            [
+                () => {
+                    throw new Error("denied");
+                },
+                () => session,
+            ],
+            context,
+            attempt,
+        ),
+    ).toBe(false);
+    expect(session.removeItem).toHaveBeenCalledWith(context);
+});
+
+it("blocks the form if restoring a confirmed movement fails", async () => {
+    const block = vi.fn();
+    const failure = new Error("history unavailable");
+    await expect(
+        restoreConfirmedPoint(async () => {
+            throw failure;
+        }, block),
+    ).rejects.toBe(failure);
+    expect(block).toHaveBeenCalledOnce();
+    block.mockClear();
+    await restoreConfirmedPoint(async () => {}, block);
+    expect(block).not.toHaveBeenCalled();
 });
 
 it("does not infer success from similar movements or conflicting UUIDs", () => {

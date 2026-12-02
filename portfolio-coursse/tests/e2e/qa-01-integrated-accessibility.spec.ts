@@ -497,13 +497,12 @@ begin
   perform public.set_activity_performed_at(v_course_id, v_t2, v_t_t2);
   perform public.set_activity_performed_at(v_course_id, v_t3, v_t_t3);
 
-  perform public.save_group_grade(v_course_id, v_t1, v_g1, 16, 0);
-  perform public.save_group_grade(v_course_id, v_t2, v_g2, 0, 0);
-  perform public.save_group_grade(v_course_id, v_t1, v_g3, 14, 0);
-  perform public.save_group_grade(v_course_id, v_t2, v_g3, 16, 0);
-  perform public.save_group_grade(v_course_id, v_t3, v_g3, 17, 0);
-
   execute 'reset role';
+  perform academic_access.save_group_grade(v_course_id, v_t1, v_g1, 16, 0);
+  perform academic_access.save_group_grade(v_course_id, v_t2, v_g2, 0, 0);
+  perform academic_access.save_group_grade(v_course_id, v_t1, v_g3, 14, 0);
+  perform academic_access.save_group_grade(v_course_id, v_t2, v_g3, 16, 0);
+  perform academic_access.save_group_grade(v_course_id, v_t3, v_g3, 17, 0);
 end $$;
 commit;
 `);
@@ -598,6 +597,7 @@ where claim_id in (select id from public.claims where course_id = ${courseId});
 
 delete from public.claims where course_id = ${courseId};
 
+delete from academic_access.grade_attempts where course_id = ${courseId};
 delete from academic_access.group_grade_operations where course_id = ${courseId};
 delete from public.point_attempts
 where authorized_student_id in (select id from public.authorized_students where course_id = ${courseId});
@@ -2273,16 +2273,10 @@ test.describe("EVA-07: recuperación y concurrencia", () => {
                 ),
             );
             await expect.poll(() => arrived).toBe(2);
-            const conflict = "La nota cambió mientras la editabas";
-            await expect
-                .poll(
-                    async () =>
-                        (await first.page.getByText(conflict).count()) +
-                        (await second.page.getByText(conflict).count()),
-                )
-                .toBe(1);
             const sql = `select gg.grade || ':' || gg.revision || ':' || (select count(*) from academic_access.group_grade_corrections where grade_id = gg.id) || ':' || (select count(*) from academic_access.group_grade_operations where course_id = ${fixture.courseId} and group_id = ${fixture.group3Id} and evaluation_id = ${fixture.evalT1Id}) from public.group_grades gg where group_id = ${fixture.group3Id} and evaluation_id = ${fixture.evalT1Id};`;
-            expect(runPsql(sql)).toMatch(/(15|18)\.00:2:1:2/);
+            await expect.poll(() => runPsql(sql)).toMatch(/(15|18)\.00:2:1:2/);
+            const attempts = `select count(*) || ':' || count(*) filter (where state = 'confirmed' and acknowledged_at is null) from academic_access.grade_attempts where course_id = ${fixture.courseId} and group_id = ${fixture.group3Id} and evaluation_id = ${fixture.evalT1Id};`;
+            expect(runPsql(attempts)).toContain("1:1");
             await Promise.all([first.page.reload(), second.page.reload()]);
             const values = await Promise.all(
                 [first.page, second.page].map((page) =>
@@ -2294,6 +2288,14 @@ test.describe("EVA-07: recuperación y concurrencia", () => {
             expect(["15", "18"]).toContain(values[0]);
             expect(values[1]).toBe(values[0]);
             expect(runPsql(sql)).toContain(`${values[0]}.00:2:1:2`);
+            for (const page of [first.page, second.page]) {
+                const cell = page
+                    .getByRole("textbox", { name: "Grupo 3, T1" })
+                    .locator("xpath=ancestor::td[1]");
+                await expect(cell).toContainText(
+                    `Nota ${values[0]} confirmada`,
+                );
+            }
         } finally {
             await first.context.close();
             await second.context.close();
@@ -2557,9 +2559,12 @@ test.describe("EVA-07: recuperación y concurrencia", () => {
                     await recovered
                         .getByRole("button", { name: "Confirmar movimiento" })
                         .click();
-                    await expect(recovered.getByRole("alert")).toContainText(
-                        "El movimiento fue confirmado.",
+                    await expect(recovered).toContainText(
+                        "Movimiento confirmado",
                     );
+                    await recovered
+                        .getByRole("button", { name: "Reconocer resultado" })
+                        .click();
                     expect(runPsql(sql)).toContain("1:0:1");
                 } finally {
                     fs.rmSync(control!, { force: true });
@@ -2646,13 +2651,15 @@ test.describe("EVA-07: recuperación y concurrencia", () => {
                     await dialog
                         .getByRole("button", { name: "Confirmar movimiento" })
                         .click();
-                    await expect(dialog.getByRole("alert")).toContainText(
-                        "El movimiento fue confirmado.",
-                    );
+                    await expect(dialog).toContainText("Movimiento confirmado");
+                    await dialog
+                        .getByRole("button", { name: "Reconocer resultado" })
+                        .click();
                 } else {
-                    await expect(dialog).toContainText(
-                        "El movimiento ya consta en el historial. No se volvió a registrar.",
-                    );
+                    await expect(dialog).toContainText("Movimiento confirmado");
+                    await dialog
+                        .getByRole("button", { name: "Reconocer resultado" })
+                        .click();
                 }
                 await expect.poll(() => runPsql(sql)).toContain("1:0:1");
                 await page.reload();
@@ -2670,7 +2677,7 @@ test.describe("EVA-07: recuperación y concurrencia", () => {
             }
         });
 
-        test(`nota: fallo servidor–Supabase ${mode} y recuperación sin duplicación`, async ({
+        test(`nota 0060: fallo servidor–Supabase ${mode} y recuperación en otra sesión`, async ({
             browser,
         }) => {
             const control = process.env.EVA07_FAULT_CONTROL;
@@ -2679,6 +2686,10 @@ test.describe("EVA-07: recuperación y concurrencia", () => {
                 "Requires the dedicated EVA-07 server fault harness",
             );
             const { context, page } = await openAuthenticatedContext(
+                browser,
+                fixture.teacher,
+            );
+            const second = await openAuthenticatedContext(
                 browser,
                 fixture.teacher,
             );
@@ -2697,7 +2708,14 @@ test.describe("EVA-07: recuperación y concurrencia", () => {
                     .locator('textarea[name="reason"]')
                     .fill("Fallo servidor Supabase EVA-07");
                 fs.rmSync(`${control}.observed`, { force: true });
-                fs.writeFileSync(control!, mode);
+                fs.writeFileSync(
+                    control!,
+                    JSON.stringify({
+                        rpc: "coordinate_grade_attempt",
+                        operation: "confirm",
+                        mode,
+                    }),
+                );
                 await dialog
                     .getByRole("button", { name: "Confirmar corrección" })
                     .click();
@@ -2715,18 +2733,40 @@ test.describe("EVA-07: recuperación y concurrencia", () => {
                 expect(runPsql(sql)).toContain(
                     mode === "before" ? "14.00:1:0:1" : "15.00:2:1:2",
                 );
-                await page.reload();
-                const cell = page
+                await second.page.goto(
+                    `/teacher/grades?period=${fixture.periodPublicId}&course=${fixture.coursePublicId}`,
+                );
+                const cell = second.page
                     .getByRole("textbox", { name: "Grupo 3, T1" })
                     .locator("xpath=ancestor::td[1]");
-                await expect(cell).toContainText("intento pendiente");
-                await cell.getByRole("button", { name: "Reintentar" }).click();
-                await expect(cell).toContainText("Corregida · rev. 2");
+                if (mode === "before") {
+                    await expect(cell).toContainText(
+                        "Hay un intento pendiente",
+                    );
+                    await cell
+                        .getByRole("button", { name: "Confirmar / reintentar" })
+                        .click();
+                }
+                await expect(cell).toContainText("Nota 15 confirmada");
                 await expect.poll(() => runPsql(sql)).toContain("15.00:2:1:2");
+                await cell
+                    .getByRole("button", { name: "Reconocer confirmación" })
+                    .click();
+                await expect(
+                    cell.getByRole("button", {
+                        name: "Reconocer confirmación",
+                    }),
+                ).toHaveCount(0);
+                await second.page.reload();
+                await expect(
+                    second.page.getByRole("textbox", { name: "Grupo 3, T1" }),
+                ).toHaveValue("15");
+                expect(runPsql(sql)).toContain("15.00:2:1:2");
             } finally {
                 fs.rmSync(control!, { force: true });
                 fs.rmSync(`${control}.observed`, { force: true });
                 await context.close();
+                await second.context.close();
             }
         });
     }
@@ -2775,6 +2815,110 @@ test.describe("EVA-07: recuperación y concurrencia", () => {
         }
     });
 
+    for (const voided of [false, true]) {
+        test(`puntos: recuperación en dos contextos de resultado ${voided ? "anulado" : "confirmado"}`, async ({
+            browser,
+        }) => {
+            const first = await openAuthenticatedContext(
+                browser,
+                fixture.teacher,
+            );
+            const second = await openAuthenticatedContext(
+                browser,
+                fixture.teacher,
+            );
+            const path = `/teacher/points?period=${fixture.periodPublicId}&course=${fixture.coursePublicId}`;
+            const sql = `select count(*) || ':' || count(*) filter (where pa.recovery_required) || ':' || count(pt.id) || ':' || count(*) filter (where pt.is_voided) from public.point_attempts pa join public.authorized_students s on s.id = pa.authorized_student_id left join public.point_transactions pt on pt.public_id = pa.id where s.course_id = ${fixture.courseId} and s.email = ${sqlLiteral(fixture.student1.email)} and pa.points = 4 and pa.reason = 'Actividad';`;
+            try {
+                await first.page.goto(path);
+                const firstRow = first.page
+                    .locator("article")
+                    .filter({ hasText: fixture.student1.email });
+                await firstRow
+                    .getByRole("button", { name: "Ver movimientos" })
+                    .click();
+                const dialog = first.page.locator("dialog[open]");
+                await dialog.locator('input[name="points"]').fill("4");
+                await dialog
+                    .locator('select[name="reason"]')
+                    .selectOption("Actividad");
+                await dialog
+                    .getByRole("button", { name: "Preparar movimiento" })
+                    .click();
+                await expect(
+                    dialog.getByLabel(
+                        "Comprobante privado (cópialo para otro dispositivo)",
+                    ),
+                ).not.toHaveValue("");
+                const capture = await loseCommittedResponse(
+                    first.page,
+                    sql,
+                    "transaction_public_id",
+                );
+                await dialog
+                    .getByRole("button", { name: "Confirmar movimiento" })
+                    .click();
+                await expect.poll(() => capture().status).toBe(200);
+                expect(capture().snapshot).toContain("1:1:1:0");
+
+                await second.page.goto(path);
+                const row = second.page
+                    .locator("article")
+                    .filter({ hasText: fixture.student1.email });
+                await row
+                    .getByRole("button", { name: "Ver movimientos" })
+                    .click();
+                const recovered = second.page.locator("dialog[open]");
+                await expect(recovered).toContainText("Movimiento confirmado");
+                if (voided) {
+                    second.page.once("dialog", (prompt) =>
+                        prompt.accept("Corrección QA"),
+                    );
+                    await recovered
+                        .locator("div.flex.items-start.justify-between")
+                        .filter({ hasText: "Actividad" })
+                        .filter({ hasText: "+4" })
+                        .getByRole("button", {
+                            name: "Anular movimiento de puntos",
+                        })
+                        .click();
+                    await expect.poll(() => runPsql(sql)).toContain("1:1:1:1");
+                    await second.page.reload();
+                    await row
+                        .getByRole("button", { name: "Ver movimientos" })
+                        .click();
+                    await expect(recovered).toContainText(
+                        "Movimiento confirmado y posteriormente anulado",
+                    );
+                }
+                await expect(
+                    recovered.getByRole("button", {
+                        name: "Preparar movimiento",
+                    }),
+                ).toBeDisabled();
+                await recovered
+                    .getByRole("button", { name: "Reconocer resultado" })
+                    .click();
+                await expect
+                    .poll(() => runPsql(sql))
+                    .toContain(voided ? "1:0:1:1" : "1:0:1:0");
+                await second.page.reload();
+                await row
+                    .getByRole("button", { name: "Ver movimientos" })
+                    .click();
+                await expect(
+                    recovered.getByRole("button", {
+                        name: "Preparar movimiento",
+                    }),
+                ).toBeEnabled();
+                expect(runPsql(sql)).toContain(voided ? "1:0:1:1" : "1:0:1:0");
+            } finally {
+                await first.context.close();
+                await second.context.close();
+            }
+        });
+    }
+
     test("puntos: pérdida post-commit y comprobante tras recargar sin movimiento duplicado", async ({
         browser,
     }) => {
@@ -2817,10 +2961,11 @@ test.describe("EVA-07: recuperación y concurrencia", () => {
             await page.reload();
             await row.getByRole("button", { name: "Ver movimientos" }).click();
             dialog = page.locator("dialog[open]");
-            await expect(dialog).toContainText(
-                "El movimiento ya consta en el historial. No se volvió a registrar.",
-            );
+            await expect(dialog).toContainText("Movimiento confirmado");
             await expect(dialog).toContainText("Actividad");
+            await dialog
+                .getByRole("button", { name: "Reconocer resultado" })
+                .click();
             await expect.poll(() => runPsql(sql)).toContain("1:1");
         } finally {
             await context.close();

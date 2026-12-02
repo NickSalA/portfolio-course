@@ -10,6 +10,28 @@ begin
   end if;
 end;
 $$;
+
+-- Exercise the public coordinated protocol while keeping grade-domain assertions concise.
+create function pg_temp.qa_save_grade(
+  target_course_id bigint, target_evaluation_id bigint, target_group_id bigint,
+  new_grade numeric, expected_revision integer, correction_reason text default null,
+  operation_id uuid default gen_random_uuid()
+) returns table (grade numeric, revision integer) language plpgsql as $$
+declare result jsonb;
+begin
+  result := public.coordinate_grade_attempt(target_course_id, target_evaluation_id, target_group_id,
+    'prepare', operation_id, new_grade, expected_revision, correction_reason);
+  if result->>'id' is distinct from operation_id::text then
+    raise exception 'QA: another unresolved attempt occupies the cell';
+  end if;
+  result := public.coordinate_grade_attempt(target_course_id, target_evaluation_id, target_group_id,
+    'confirm', operation_id, new_grade, expected_revision, correction_reason);
+  if result->>'state' <> 'confirmed' then raise exception 'QA: grade not confirmed: %', result; end if;
+  perform public.coordinate_grade_attempt(target_course_id, target_evaluation_id, target_group_id,
+    'acknowledge', operation_id, new_grade, expected_revision, correction_reason);
+  return query select (result->>'grade')::numeric, (result->>'result_revision')::integer;
+end;
+$$;
 --
 -- Teacher A owns course A (groups A1, A2); teacher B owns course B (group B1).
 -- Student S1: authorized in A, did T1 with A1 and later moved to A2.
