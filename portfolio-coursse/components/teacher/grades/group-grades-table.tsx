@@ -23,6 +23,7 @@ import {
     formatExportCellValue,
     formatGradeForDisplay,
     resolveEvaluationGroupSnapshot,
+    savedGradeRecipients,
     summarizeGradeProgress,
     validateGradeInput,
     type EvaluationItem,
@@ -506,14 +507,12 @@ export function GroupGradesTable({
         value,
         revision,
         reason = "",
-        fallbackParticipants,
     }: {
         group: GroupRow;
         evaluation: EvaluationItem;
         value: string;
         revision: number;
         reason?: string;
-        fallbackParticipants: string[];
     }): Promise<SaveOutcome> {
         const key = `${group.id}-${evaluation.id}`;
         if (inFlightRef.current.has(key)) {
@@ -543,7 +542,7 @@ export function GroupGradesTable({
         }
         const attempt = retainGradeAttempt(
             pendingRef.current[key] ?? stored,
-            { value, revision, reason, fallbackParticipants },
+            { value, revision, reason, fallbackParticipants: [] },
             () => crypto.randomUUID(),
         );
         try {
@@ -631,7 +630,6 @@ export function GroupGradesTable({
                     evaluation_id: evaluation.id,
                     grade,
                     revision: savedRevision,
-                    participants: attempt.fallbackParticipants,
                 },
             }));
             if (recovery.acknowledged) {
@@ -706,7 +704,6 @@ export function GroupGradesTable({
         group: GroupRow,
         evaluation: EvaluationItem,
         current: GradeRecord | undefined,
-        snapshotNames: string[],
     ) {
         const key = `${group.id}-${evaluation.id}`;
         const legacy = current?.revision === 0 && current.grade !== null;
@@ -765,7 +762,6 @@ export function GroupGradesTable({
             evaluation,
             value: trimmed,
             revision: current?.revision ?? 0,
-            fallbackParticipants: snapshotNames,
         });
     }
 
@@ -773,7 +769,6 @@ export function GroupGradesTable({
         group: GroupRow,
         evaluation: EvaluationItem,
         current: GradeRecord | undefined,
-        snapshotNames: string[],
     ) {
         const key = `${group.id}-${evaluation.id}`;
         if (
@@ -784,7 +779,7 @@ export function GroupGradesTable({
         ) {
             return;
         }
-        void submitCell(group, evaluation, current, snapshotNames);
+        void submitCell(group, evaluation, current);
     }
 
     function exportToExcel() {
@@ -877,17 +872,6 @@ export function GroupGradesTable({
                                 return;
                             }
 
-                            const snapshot = resolveEvaluationGroupSnapshot(
-                                participantsByEvaluation[
-                                    correction.evaluation.id
-                                ],
-                                correction.group.id,
-                                studentNames,
-                            );
-                            const fallbackParticipants =
-                                correction.previous.participants ??
-                                snapshot.names;
-
                             setCorrectionError(null);
                             setCorrectionSaving(true);
                             const outcome = await saveGrade({
@@ -896,7 +880,6 @@ export function GroupGradesTable({
                                 value: correction.value,
                                 revision: correction.previous.revision,
                                 reason: trimmedReason,
-                                fallbackParticipants,
                             });
                             setCorrectionSaving(false);
 
@@ -1244,11 +1227,10 @@ export function GroupGradesTable({
                                         .join(" ");
 
                                     const confirmedParticipants =
-                                        current && current.revision > 0
-                                            ? (serverGrade?.participants ??
-                                              current.participants ??
-                                              snapshot.names)
-                                            : null;
+                                        savedGradeRecipients(
+                                            serverGrade,
+                                            current,
+                                        );
 
                                     return (
                                         <td
@@ -1365,7 +1347,6 @@ export function GroupGradesTable({
                                                                     group,
                                                                     ev,
                                                                     current,
-                                                                    snapshot.names,
                                                                 );
                                                             } else if (
                                                                 event.key ===
@@ -1382,7 +1363,6 @@ export function GroupGradesTable({
                                                                 group,
                                                                 ev,
                                                                 current,
-                                                                snapshot.names,
                                                             )
                                                         }
                                                         className={`min-h-10 w-24 rounded-xl border px-3 py-1.5 text-center font-medium outline-none transition focus-visible:border-accent focus-visible:ring-2 focus-visible:ring-accent ${
@@ -1512,7 +1492,6 @@ export function GroupGradesTable({
                                                                               group,
                                                                               ev,
                                                                               current,
-                                                                              snapshot.names,
                                                                           )
                                                                 }
                                                                 className="min-h-8 rounded-lg border border-border bg-surface px-2.5 py-1 text-xs font-medium text-foreground transition hover:border-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
@@ -1590,7 +1569,6 @@ export function GroupGradesTable({
                                                                         group,
                                                                         ev,
                                                                         current,
-                                                                        snapshot.names,
                                                                     )
                                                                 }
                                                                 className="min-h-8 rounded-lg border border-border bg-surface px-2.5 py-1 text-xs font-medium text-foreground transition hover:border-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
@@ -1621,7 +1599,7 @@ export function GroupGradesTable({
                                                     <details className="text-xs text-muted">
                                                         <summary className="min-h-7 cursor-pointer rounded py-1 font-medium text-foreground/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent">
                                                             Destinatarios
-                                                            históricos (
+                                                            guardados (
                                                             {
                                                                 confirmedParticipants.length
                                                             }

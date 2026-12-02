@@ -28,7 +28,14 @@ select public.set_activity_performed_at(:course_a_id, :eval_a_t1_id, :'before_mo
 select public.set_activity_performed_at(:course_a_id, :eval_a_t2_id, :'move_at') \g /dev/null
 select public.set_activity_performed_at(:course_a_id, :legacy_id, :'before_move') \g /dev/null
 select public.set_activity_performed_at(:course_a_id, :unknown_id, '2000-01-01 UTC') \g /dev/null
+-- Capture S1 in A1 at save time, then transfer back without rewriting the grade.
+reset role;
+update public.course_students set group_id = :group_a1_id where id = :enrollment_s1_id;
+set local role authenticated;
 select * from pg_temp.qa_save_grade(:course_a_id, :eval_a_t1_id, :group_a1_id, 0, 0) \g /dev/null
+reset role;
+update public.course_students set group_id = :group_a2_id where id = :enrollment_s1_id;
+set local role authenticated;
 select public.void_point_transaction(:point_s1_neg_id) \g /dev/null
 select set_config('request.jwt.claim.sub', :teacher_b, true) \g /dev/null
 select public.set_activity_performed_at(:course_b_id, :eval_b_t1_id, :'move_at') \g /dev/null

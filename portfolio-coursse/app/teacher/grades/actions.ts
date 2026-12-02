@@ -227,7 +227,9 @@ const gradeErrors: Record<string, string> = {
     group_grade_participants_unknown:
         "Hay pertenencias históricas sin verificar en el curso. Revisa los participantes de la actividad antes de guardar.",
     group_grade_participants_empty:
-        "El grupo no tiene participantes registrados en esa fecha.",
+        "El grupo no tiene integrantes activos autorizados para recibir la nota.",
+    group_grade_all_active_participants_already_attributed:
+        "Los integrantes activos de este grupo ya tienen una nota asignada en otro grupo para esta evaluación.",
     group_grade_legacy_unverified:
         "La nota anterior está bloqueada hasta verificar sus destinatarios.",
     group_grade_conflict:

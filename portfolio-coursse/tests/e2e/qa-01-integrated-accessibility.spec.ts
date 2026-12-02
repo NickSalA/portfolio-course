@@ -2319,7 +2319,7 @@ test.describe("EVA-07: recuperación y concurrencia", () => {
             const sql = `select gg.grade || ':' || gg.revision || ':' || (select count(*) from academic_access.group_grade_corrections where grade_id = gg.id) || ':' || (select count(*) from academic_access.group_grade_operations where course_id = ${fixture.courseId} and group_id = ${fixture.group3Id} and evaluation_id = ${fixture.evalT1Id}) from public.group_grades gg where group_id = ${fixture.group3Id} and evaluation_id = ${fixture.evalT1Id};`;
             await expect.poll(() => runPsql(sql)).toMatch(/(15|18)\.00:2:1:2/);
             const attempts = `select count(*) || ':' || count(*) filter (where state = 'confirmed' and acknowledged_at is null) from academic_access.grade_attempts where course_id = ${fixture.courseId} and group_id = ${fixture.group3Id} and evaluation_id = ${fixture.evalT1Id};`;
-            expect(runPsql(attempts)).toContain("1:1");
+            await expect.poll(() => runPsql(attempts)).toContain("1:0");
             await Promise.all([first.page.reload(), second.page.reload()]);
             const values = await Promise.all(
                 [first.page, second.page].map((page) =>
@@ -2335,9 +2335,11 @@ test.describe("EVA-07: recuperación y concurrencia", () => {
                 const cell = page
                     .getByRole("textbox", { name: "Grupo 3, T1" })
                     .locator("xpath=ancestor::td[1]");
-                await expect(cell).toContainText(
-                    `Nota ${values[0]} confirmada`,
-                );
+                await expect(
+                    cell.getByRole("button", {
+                        name: "Reconocer confirmación",
+                    }),
+                ).toHaveCount(0);
             }
         } finally {
             await first.context.close();
@@ -2699,11 +2701,14 @@ test.describe("EVA-07: recuperación y concurrencia", () => {
                         .getByRole("button", { name: "Confirmar / reintentar" })
                         .click();
                 }
-                await expect(cell).toContainText("Nota 15 confirmada");
                 await expect.poll(() => runPsql(sql)).toContain("15.00:2:1:2");
-                await cell
-                    .getByRole("button", { name: "Reconocer confirmación" })
-                    .click();
+                await expect
+                    .poll(() =>
+                        runPsql(
+                            `select count(*) from academic_access.grade_attempts where course_id = ${fixture.courseId} and group_id = ${fixture.group3Id} and evaluation_id = ${fixture.evalT1Id} and state = 'confirmed' and acknowledged_at is null;`,
+                        ),
+                    )
+                    .toContain("0");
                 await expect(
                     cell.getByRole("button", {
                         name: "Reconocer confirmación",

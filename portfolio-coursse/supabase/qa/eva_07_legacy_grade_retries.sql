@@ -69,7 +69,8 @@ begin
   if (saved.grade, saved.revision) is distinct from (17::numeric, 3)
     or (select count(*) from academic_access.group_grade_corrections where grade_id = saved.id) <> 2
     or (select count(*) from academic_access.group_grade_operations where group_id = saved.group_id and evaluation_id = saved.evaluation_id) <> 3
-    or (select count(*) from academic_access.group_grade_participants where group_id = saved.group_id and evaluation_id = saved.evaluation_id) <> 2 then
+    or (select array_agg(enrollment_id order by enrollment_id) from academic_access.group_grade_participants where group_id = saved.group_id and evaluation_id = saved.evaluation_id)
+          is distinct from array[current_setting('qa.enrollment_s2_id')::bigint] then
     raise exception 'FAIL: retries changed grade, audit, operations or participants';
   end if;
 end;

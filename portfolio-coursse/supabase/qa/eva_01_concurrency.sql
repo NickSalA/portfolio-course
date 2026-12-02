@@ -66,14 +66,7 @@ select extensions.dblink_send_query('b', (
 ));
 select pg_temp.expect_grade_wait();
 select extensions.dblink_exec('a', 'commit');
-do $$
-begin
-  perform * from extensions.dblink_get_result('b') as t(confirmed timestamptz);
-  raise exception 'FAIL: waiting date correction changed graded participants';
-exception when check_violation then
-  if sqlerrm <> 'activity_date_changes_graded_participants' then raise; end if;
-end;
-$$;
+select * from extensions.dblink_get_result('b') as t(confirmed timestamptz);
 select * from extensions.dblink_get_result('b', false) as t(confirmed timestamptz);
 
 select extensions.dblink_exec('a', 'begin');
@@ -98,7 +91,7 @@ begin
   join qa_grade_race q using (group_id, evaluation_id);
   if (saved.grade, saved.revision) is distinct from (13.25::numeric, 2)
     or (select count(*) from academic_access.group_grade_corrections where grade_id = saved.id) <> 1
-    or (select count(*) from academic_access.group_grade_participants where evaluation_id = saved.evaluation_id) <> 2 then
+    or (select count(*) from academic_access.group_grade_participants where evaluation_id = saved.evaluation_id) <> 1 then
     raise exception 'FAIL: concurrent operations did not preserve grade, audit and participants';
   end if;
 end;
@@ -175,4 +168,4 @@ select extensions.dblink_exec('a', (
   select format('update public.profiles set role = %L where id = %L', 'teacher', teacher_id) from qa_grade_race
 ));
 select extensions.dblink_disconnect('a'), extensions.dblink_disconnect('b');
-\echo 'PASS EVA-01 concurrency: observed blocking, historical date protected, stale grade rejected'
+\echo 'PASS EVA-01 concurrency: observed blocking, current recipients preserved, stale grade rejected'

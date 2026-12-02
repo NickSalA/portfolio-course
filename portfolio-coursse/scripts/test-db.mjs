@@ -53,6 +53,8 @@ try {
                 "eva_07_legacy_grade_retries.sql",
                 "group_grades_rls.sql",
                 "eva_01_group_grades.sql",
+                "eva_current_grade_recipients.sql",
+                "eva_grade_recipient_capture.sql",
                 "eva_04_student_results.sql",
                 "base_04_courses_periods.sql",
                 "base_05_import_students.sql",

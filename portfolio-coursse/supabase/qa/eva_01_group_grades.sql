@@ -6,6 +6,10 @@ create temporary table qa_fixture_transaction () on commit drop;
 select set_config('qa.before_move', (max(valid_from) - interval '1 microsecond')::text, true),
        set_config('qa.after_move', max(valid_from)::text, true)
 from academic_access.group_membership_history where enrollment_id = :enrollment_s1_id \g /dev/null
+insert into public.groups(course_id, name, position, capacity)
+values (:course_a_id, 'QA Empty', 3, 2) returning id as empty_group_id \gset
+select set_config('qa.empty_group_id', :'empty_group_id', true),
+       set_config('qa.capture_before', clock_timestamp()::text, true) \g /dev/null
 update public.group_grades set feedback = 'Keep this comment'
 where group_id = :group_a1_id and evaluation_id = :eval_a_t2_id;
 
@@ -43,8 +47,8 @@ begin
 
   perform public.set_activity_performed_at(course, evaluation, current_setting('qa.before_move')::timestamptz);
   begin
-    perform pg_temp.qa_save_grade(course, evaluation, a2, 5, 0);
-    raise exception 'FAIL: empty historical group graded';
+    perform pg_temp.qa_save_grade(course, evaluation, current_setting('qa.empty_group_id')::bigint, 5, 0);
+    raise exception 'FAIL: empty current group graded';
   exception when check_violation then
     if sqlerrm <> 'group_grade_participants_empty' then raise; end if;
   end;
@@ -119,20 +123,15 @@ begin
 
   select * into strict review from public.review_activity_date_correction(
     course, evaluation, current_setting('qa.after_move')::timestamptz, 'Wrong group after move');
-  begin
-    perform public.confirm_activity_date_correction(course, evaluation, review.review_id);
-    raise exception 'FAIL: date correction moved a graded participant';
-  exception when check_violation then
-    if sqlerrm <> 'activity_date_changes_graded_participants' then raise; end if;
-  end;
+  perform public.confirm_activity_date_correction(course, evaluation, review.review_id);
 
   select * into strict review from public.review_activity_date_correction(
     course, evaluation, current_setting('qa.after_move')::timestamptz - interval '2 microseconds', 'Same participants');
   perform public.confirm_activity_date_correction(course, evaluation, review.review_id);
   if (select g.participants from public.list_group_grades_with_participants(course) g
       where g.group_id = a1 and g.evaluation_id = evaluation)
-    is distinct from array['QA Student 1', 'QA Student 2'] then
-    raise exception 'FAIL: teacher view substituted the current roster';
+    is distinct from array['QA Student 2'] then
+    raise exception 'FAIL: teacher view changed the captured roster';
   end if;
   if exists (select 1 from public.list_group_grades_with_participants(course) g
       where g.evaluation_id = old_evaluation and g.participants is not null) then
@@ -179,13 +178,15 @@ begin
   if saved.feedback is distinct from 'Keep this comment' or saved.grade is distinct from 20
     or event.previous_grade <> 0 or event.new_grade <> 20 or event.revision <> 2
     or event.actor_id <> current_setting('qa.teacher_a')::uuid or event.reason <> 'Corrected score'
-    or event.corrected_at is null or saved.participants_at <> current_setting('qa.before_move')::timestamptz then
+    or event.corrected_at is null or saved.recipient_basis <> 'current'
+        or saved.participants_at < current_setting('qa.capture_before')::timestamptz
+        or saved.participants_at > clock_timestamp() then
     raise exception 'FAIL: correction or feedback lost';
   end if;
   if (select array_agg(p.enrollment_id order by p.enrollment_id)
       from academic_access.group_grade_participants p where p.group_id = saved.group_id and p.evaluation_id = saved.evaluation_id)
-    is distinct from array[current_setting('qa.enrollment_s1_id')::bigint, current_setting('qa.enrollment_s2_id')::bigint] then
-    raise exception 'FAIL: historical participants changed';
+    is distinct from array[current_setting('qa.enrollment_s2_id')::bigint] then
+    raise exception 'FAIL: captured participants changed';
   end if;
   if has_function_privilege('anon', 'public.coordinate_grade_attempt(bigint,bigint,bigint,text,uuid,numeric,integer,text)', 'EXECUTE')
     or has_function_privilege('anon', 'public.list_group_grades_with_participants(bigint)', 'EXECUTE') then
@@ -204,14 +205,9 @@ declare
   evaluation bigint := current_setting('qa.eval_a_t3_id')::bigint;
 begin
   perform public.set_activity_performed_at(course, evaluation, current_setting('qa.before_move')::timestamptz);
-  begin
-    perform pg_temp.qa_save_grade(course, evaluation, current_setting('qa.group_a1_id')::bigint, 14, 0);
-    raise exception 'FAIL: unresolved authorization silently skipped';
-  exception when check_violation then
-    if sqlerrm <> 'group_grade_participants_unknown' then raise; end if;
-  end;
-  if exists (select 1 from public.group_grades where evaluation_id = evaluation) then
-    raise exception 'FAIL: unknown roster left a grade behind';
+  perform pg_temp.qa_save_grade(course, evaluation, current_setting('qa.group_a1_id')::bigint, 14, 0);
+  if not exists (select 1 from public.group_grades where evaluation_id = evaluation and grade = 14) then
+    raise exception 'FAIL: unrelated authorization blocked current roster';
   end if;
 end;
 $$;

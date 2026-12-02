@@ -26,7 +26,13 @@ select public.set_activity_performed_at(:course_a_id, :legacy_id, :'before_move'
 
 -- Confirm explicit zero on A1/T1 (S1 and S2 were in A1 before S1 moved to A2)
 -- and grade A2/T2 as 12.25 (S1 is in A2 at move_at; A1/T2 stays pending).
+reset role;
+update public.course_students set group_id = :group_a1_id where id = :enrollment_s1_id;
+set local role authenticated;
 select * from pg_temp.qa_save_grade(:course_a_id, :eval_a_t1_id, :group_a1_id, 0, 0) \g /dev/null
+reset role;
+update public.course_students set group_id = :group_a2_id where id = :enrollment_s1_id;
+set local role authenticated;
 select * from pg_temp.qa_save_grade(:course_a_id, :eval_a_t2_id, :group_a2_id, 12.25, 0) \g /dev/null
 reset role;
 
