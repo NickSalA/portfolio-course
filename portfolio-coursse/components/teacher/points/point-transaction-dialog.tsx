@@ -1,6 +1,7 @@
 "use client";
 
 import { useId, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
 
 import {
     checkPointReceipt,
@@ -50,6 +51,7 @@ export function PointTransactionDialog({
         transactions: Transaction[];
     };
 }) {
+    const router = useRouter();
     const dialogRef = useRef<HTMLDialogElement>(null);
     const submittingRef = useRef(false);
     const titleId = useId();
@@ -172,9 +174,12 @@ export function PointTransactionDialog({
                 className="m-auto w-[min(100%-2rem,42rem)] overscroll-contain rounded-3xl border border-white/25 bg-transparent p-0 text-foreground shadow-2xl backdrop:bg-slate-950/55 backdrop:backdrop-blur-sm"
             >
                 <form
-                    action={registerPointTransaction}
                     onSubmit={async (event) => {
+                        event.preventDefault();
                         if (submittingRef.current) return;
+                        submittingRef.current = true;
+                        setIsSubmitting(true);
+                        let confirming = false;
                         try {
                             const form = event.currentTarget;
                             const data = new FormData(form);
@@ -244,14 +249,40 @@ export function PointTransactionDialog({
                                     "transaction_public_id",
                                 ) as HTMLInputElement
                             ).value = id;
-                            submittingRef.current = true;
-                            setIsSubmitting(true);
-                            form.requestSubmit();
+                            data.set("transaction_public_id", id);
+                            confirming = true;
+                            const result = await registerPointTransaction(data);
+                            if (result === "confirmed") {
+                                const stored = localStorage.getItem(storageKey);
+                                if (
+                                    stored &&
+                                    samePointAttempt(JSON.parse(stored), {
+                                        id,
+                                        points,
+                                        reason,
+                                    })
+                                )
+                                    localStorage.removeItem(storageKey);
+                                setReceipt("");
+                                form.reset();
+                                setMessage("El movimiento fue confirmado.");
+                                router.refresh();
+                            } else {
+                                setMessage(
+                                    result === "transaction"
+                                        ? "El movimiento fue rechazado. Conserva el comprobante y consulta el historial antes de continuar."
+                                        : "No se pudo confirmar el resultado. Conserva el comprobante y consulta el historial antes de reintentar el mismo intento.",
+                                );
+                            }
                         } catch {
-                            event.preventDefault();
                             setMessage(
-                                "No se pudo guardar el intento en esta sesión; no se enviaron los puntos.",
+                                confirming
+                                    ? "Se perdió la respuesta de confirmación. No se sabe si se registraron los puntos; conserva el comprobante y consulta el historial antes de reintentar el mismo intento."
+                                    : "No se pudo preparar el intento; no se enviaron los puntos. Comprueba la conexión y vuelve a intentarlo.",
                             );
+                        } finally {
+                            submittingRef.current = false;
+                            setIsSubmitting(false);
                         }
                     }}
                     className="glass-strong rounded-3xl p-6 sm:p-8"

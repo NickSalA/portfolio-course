@@ -114,11 +114,6 @@ export async function registerPointTransaction(formData: FormData) {
         formData.get("transaction_public_id") ?? "",
     ).trim();
 
-    const params = new URLSearchParams();
-    if (period) params.set("period", period);
-    if (course) params.set("course", course);
-    const path = `/teacher/points${params.size ? `?${params.toString()}` : ""}`;
-
     if (
         !course ||
         !period ||
@@ -130,12 +125,13 @@ export async function registerPointTransaction(formData: FormData) {
             transactionPublicId,
         )
     ) {
-        redirect(`${path}${params.size ? "&" : "?"}error=transaction`);
+        return "transaction" as const;
     }
 
     const supabase = await createClient();
-    const { data: userData } = await supabase.auth.getUser();
-    if (!userData.user) redirect("/login");
+    const { data: userData, error: authError } = await supabase.auth.getUser();
+    if (authError) return "uncertain" as const;
+    if (!userData.user) return "transaction" as const;
 
     const { data: registered, error } = await supabase.rpc(
         "coordinate_point_attempt",
@@ -149,10 +145,11 @@ export async function registerPointTransaction(formData: FormData) {
             attempt_reason: reason || null,
         },
     );
-    if (error) redirect(`${path}&error=${pointErrorOutcome(error)}`);
+    if (error) return pointErrorOutcome(error);
     if (
         !registered ||
         registered.state !== "confirmed" ||
+        registered.id !== transactionPublicId ||
         registered.points !== points ||
         registered.reason !== reason
     ) {
@@ -161,10 +158,10 @@ export async function registerPointTransaction(formData: FormData) {
             authorizationId,
             registered,
         });
-        redirect(`${path}${params.size ? "&" : "?"}error=transaction`);
+        return "uncertain" as const;
     }
 
     revalidatePath("/teacher/points");
     revalidatePath("/student");
-    redirect(`${path}${params.size ? "&" : "?"}refresh=1`);
+    return "confirmed" as const;
 }
