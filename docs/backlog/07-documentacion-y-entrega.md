@@ -32,6 +32,8 @@
 
 **Documentación:** material académico pertinente, estado y evaluación del proceso.
 
+**Seguimiento local DOC-02:** se elaboró [`consolidacion-m2-doc-02.md`](../03-calidad-y-operacion/consolidacion-m2-doc-02.md) y se actualizaron [`docs/README.md`](../README.md), [`estado-actual.md`](../03-calidad-y-operacion/estado-actual.md) y [`evaluacion.md`](../automatizaciones/gestion-evaluacion-grupal/evaluacion.md#doc-02-48--consolidación-documental-y-revisión-de-m2), consolidando las evidencias registradas de `EVA-01`–`EVA-07` y los recorridos M2 de `QA-01`, la representación actualizada de pantallas frente a `P-01`, los fallos/bloqueos (`0062`–`0063` con desalineación pendiente en `EVA-04`/`REC-02`, colisión `0055_*` y salto `0057`→`0059`, ausencia de registro local de `EVA-06` y pendientes de `EVA-07`) y el adelanto integrado de M3 (`REC-*`, `EXP-*`, `QA-03`). No se ejecutaron pruebas ni demostración integral nuevas, no se declara aceptación de M2 y quedan pendientes la confirmación de aportes de los cinco integrantes, el registro/cierre de `EVA-06 #29` y la revisión de R1 (`@NickSalA`). Por ello las casillas y el estado permanecen sin cambios. Este seguimiento es local: no se actualizó ni verificó GitHub.
+
 ### DOC-03 · Consolidar documentación y revisión de M3
 
 **Rol:** R5 · **Revisor:** R2 · **Milestone:** M3 · **Prioridad:** Alta · **Estado:** Backlog · **Bloqueado por:** DOC-02, REC-07, EXP-04

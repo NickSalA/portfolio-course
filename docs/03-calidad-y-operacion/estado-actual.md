@@ -79,6 +79,13 @@ Se ejecutó la revisión de accesibilidad, teclado, contraste y claridad sobre l
 - **Verificación en Chrome local (`16/16` pruebas para `Q-E01`–`Q-E18`, `38.6s`):** además de los recorridos estudiantiles y docentes de acceso, grupos, notas y puntos, quedaron verificados visualmente en navegador local con Docker/Supabase los recorridos en vivo de `/teacher/claims` (`REC-05 #35`) y la descarga `.xlsx` por curso (`EXP-03 #40`, con lectura binaria del archivo descargado) que habían quedado pendientes desde el PR #71.
 - **Límites vigentes:** la revisión acredita ausencia de bloqueos de teclado, contraste computado `>= 4.5:1`, objetivos `>= 24×24 px` y responsividad en Chrome headless (`1280×800` y `375×812`) con identidades sintéticas `@example.test`, pero **no declara conformidad total WCAG 2.2 AA** (no sustituye evaluación manual con `NVDA`/`JAWS`/`VoiceOver`/`TalkBack`, dispositivos físicos, *Windows High Contrast*, zoom al `400 %` ni servicios externos productivos). Siguen pendientes la revisión independiente de `@fabrizio25504` en PR, `QA-02 #43`, `QA-04 #45`, `QA-05 #46`, `REC-07 #37` y `EXP-04 #41`, y en GitHub Actions CI (`ci.yml`) continúan sin ejecutarse `test`, `test:e2e` ni `test:db`.
 
+### Consolidación documental de M2 (DOC-02 #48)
+
+Se preparó la síntesis de cierre documental de M2 en [`consolidacion-m2-doc-02.md`](consolidacion-m2-doc-02.md) sobre `develop` (`764bb49`), sin cambios de código ni nuevas ejecuciones de prueba:
+
+- **Alcance consolidado:** evidencias previamente registradas de `EVA-01`–`EVA-05`, `EVA-07` (`0055`–`0063`) y la cobertura M2 dentro de `QA-01`, junto con la representación actualizada de las pantallas implementadas en M2 (`/teacher/grades`, `/teacher/points` y `/student`) frente al prototipo `P-01` y el inventario del adelanto ya integrado de M3 (`REC-*`, `EXP-*`, `QA-03`).
+- **Límites vigentes:** no existe acta ni registro local dedicado para `EVA-06 #29` (por lo que no se declara aceptación integral de M2); se documenta el cambio de criterio de captura de destinatarios en `0062`–`0063` (al confirmar la nota y no por composición histórica, con `EVA-04` y `REC-02` aún pendientes de alinear), la colisión de numeración SQL `0055_*` y el salto `0057`→`0059`, los pendientes abiertos de `EVA-07` (instalación limpia con `0059`–`0063`, despliegue coordinado, E2E posterior a `0062`–`0063`, reconciliación visual por celda, carrera automatizada de revocación de puntos y dispositivos físicos), la recopilación confirmada de aportes de los cinco integrantes y la revisión independiente de R1 (`@NickSalA`). Este seguimiento es local y no modifica GitHub.
+
 ## Datos de operación aún no confirmados
 
 El responsable indicó que aún no dispone de monitoreo, alertas, respaldos o procedimientos de
