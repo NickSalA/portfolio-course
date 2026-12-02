@@ -59,23 +59,43 @@ begin
     raise exception 'FAIL: pending row changed';
   end if;
 
-  select * into strict result from public.save_group_grade(course, evaluation, a1, 0, 0);
+  select * into strict result from public.save_group_grade(course, evaluation, a1, 0, 0, null, '00000000-0000-4000-8000-000000000001');
   if (result.grade, result.revision) is distinct from (0::numeric, 1) then
     raise exception 'FAIL: first save did not return zero and revision one';
   end if;
-  select * into strict result from public.save_group_grade(course, evaluation, a1, 0.00, 0);
+  select * into strict result from public.save_group_grade(course, evaluation, a1, 0.00, 0, null, '00000000-0000-4000-8000-000000000001');
   if result.revision <> 1 then raise exception 'FAIL: replay duplicated initial grade'; end if;
   begin
     perform public.save_group_grade(course, evaluation, a1, 20, 1, E'\t\n');
     raise exception 'FAIL: correction without reason accepted';
   exception when invalid_parameter_value then null; end;
-  select * into strict result from public.save_group_grade(course, evaluation, a1, 20, 1, '  Corrected score  ');
+  select * into strict result from public.save_group_grade(course, evaluation, a1, 20, 1, '  Corrected score  ', '00000000-0000-4000-8000-000000000002');
   if (result.grade, result.revision) is distinct from (20::numeric, 2) then
     raise exception 'FAIL: correction did not return 20 and revision two';
   end if;
-  select * into strict result from public.save_group_grade(course, evaluation, a1, 20.00, 1, 'Corrected score');
+  select * into strict result from public.save_group_grade(course, evaluation, a1, 20.00, 1, 'Corrected score', '00000000-0000-4000-8000-000000000002');
   if result.revision <> 2 then raise exception 'FAIL: same value duplicated the correction'; end if;
+  select * into strict result from public.save_group_grade(course, evaluation, a1, 0, 0, null, '00000000-0000-4000-8000-000000000001');
+  if (result.grade, result.revision) is distinct from (0::numeric, 1) then
+    raise exception 'FAIL: earlier operation cannot be verified after a correction';
+  end if;
+  begin
+    perform public.save_group_grade(course, evaluation, a1, 1, 0, null, '00000000-0000-4000-8000-000000000001');
+    raise exception 'FAIL: operation ID reused with different grade';
+  exception when invalid_parameter_value then
+    if sqlerrm <> 'group_grade_operation_mismatch' then raise; end if;
+  end;
 
+  begin
+    perform public.save_group_grade(course, evaluation, a1, 20, 1, 'Other reason', '00000000-0000-4000-8000-000000000002');
+    raise exception 'FAIL: operation ID reused with different payload';
+  exception when invalid_parameter_value then
+    if sqlerrm <> 'group_grade_operation_mismatch' then raise; end if;
+  end;
+  begin
+    perform public.save_group_grade(course, evaluation, a1, 20, 1, 'Corrected score');
+    raise exception 'FAIL: distinct operation reported as replay';
+  exception when serialization_failure then null; end;
   begin
     perform public.save_group_grade(course, evaluation, a1, 20, 1, 'Other reason');
     raise exception 'FAIL: different correction reported as replay';
@@ -167,7 +187,7 @@ begin
     is distinct from array[current_setting('qa.enrollment_s1_id')::bigint, current_setting('qa.enrollment_s2_id')::bigint] then
     raise exception 'FAIL: historical participants changed';
   end if;
-  if has_function_privilege('anon', 'public.save_group_grade(bigint,bigint,bigint,numeric,integer,text)', 'EXECUTE')
+  if has_function_privilege('anon', 'public.save_group_grade(bigint,bigint,bigint,numeric,integer,text,uuid)', 'EXECUTE')
     or has_function_privilege('anon', 'public.list_group_grades_with_participants(bigint)', 'EXECUTE') then
     raise exception 'FAIL: anonymous can execute the grade RPC';
   end if;

@@ -190,7 +190,7 @@ select public.configure_course_group_selection(
 select set_config('request.jwt.claim.sub', :student_2, true) \g /dev/null
 do $$
 begin
-  perform public.select_course_group(current_setting('qa.enrollment_s2_id')::bigint, current_setting('qa.group_a2_id')::bigint);
+  perform public.select_course_group_versioned(current_setting('qa.enrollment_s2_id')::bigint, current_setting('qa.group_a2_id')::bigint, (select group_selection_revision from public.course_students where id = current_setting('qa.enrollment_s2_id')::bigint));
   raise exception 'FAIL GRP-01: selection succeeded while closed';
 exception when others then
   if sqlerrm <> 'group_selection_closed' then raise; end if;
@@ -209,14 +209,15 @@ select * from public.synchronize_course_groups(:course_a_id, 3);
 
 -- Student S2 in course A can now move to A2; Student S4 in course B remains closed.
 select set_config('request.jwt.claim.sub', :student_2, true) \g /dev/null
-select public.select_course_group(:enrollment_s2_id, :group_a2_id);
+select public.select_course_group_versioned(:enrollment_s2_id, :group_a2_id, (select group_selection_revision from public.course_students where id = :enrollment_s2_id));
 
 select set_config('request.jwt.claim.sub', :student_4, true) \g /dev/null
 do $$
 begin
-  perform public.select_course_group(
+  perform public.select_course_group_versioned(
     (select id from public.course_students where student_id = 'f6000000-0000-4000-8000-000000000006'),
-    current_setting('qa.group_b1_id')::bigint
+    current_setting('qa.group_b1_id')::bigint,
+    (select group_selection_revision from public.course_students where student_id = 'f6000000-0000-4000-8000-000000000006')
   );
   raise exception 'FAIL GRP-01: course B selection opened after course A reopen';
 exception when others then

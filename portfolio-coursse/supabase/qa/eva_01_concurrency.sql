@@ -44,7 +44,7 @@ $$;
 
 select extensions.dblink_exec('a', 'begin');
 select * from extensions.dblink('a', (
-  select format('select revision from public.save_group_grade(%s,%s,%s,0,0)', course_id, evaluation_id, group_id) from qa_grade_race
+  select format('select revision from public.save_group_grade(%s,%s,%s,0,0,null,%L)', course_id, evaluation_id, group_id, '00000000-0000-4000-8000-000000000101') from qa_grade_race
 )) as t(revision integer);
 select extensions.dblink_send_query('b', (
   select format('select public.confirm_activity_date_correction(%s,%s,%L)', course_id, evaluation_id, review_id) from qa_grade_race
@@ -88,5 +88,32 @@ begin
   end if;
 end;
 $$;
+-- Revoke the role while a replay is blocked on the evaluation row.
+select extensions.dblink_exec('a', 'reset role; begin');
+select * from extensions.dblink('a', (
+  select format('select id from public.course_evaluations where id = %s for update', evaluation_id) from qa_grade_race
+)) as t(id bigint);
+select extensions.dblink_exec('a', (
+  select format('update public.profiles set role = %L where id = %L', 'student', teacher_id) from qa_grade_race
+));
+select extensions.dblink_send_query('b', (
+  select format('select revision from public.save_group_grade(%s,%s,%s,0,0,null,%L)', course_id, evaluation_id, group_id, '00000000-0000-4000-8000-000000000101') from qa_grade_race
+));
+select pg_temp.expect_grade_wait();
+select extensions.dblink_exec('a', 'commit');
+do $$
+begin
+  begin
+    perform * from extensions.dblink_get_result('b') as t(revision integer);
+    raise exception 'FAIL: replay returned after role revocation';
+  exception when insufficient_privilege then
+    if sqlerrm <> 'group_grade_access_denied' then raise; end if;
+  end;
+end;
+$$;
+select * from extensions.dblink_get_result('b', false) as t(revision integer);
+select extensions.dblink_exec('a', (
+  select format('update public.profiles set role = %L where id = %L', 'teacher', teacher_id) from qa_grade_race
+));
 select extensions.dblink_disconnect('a'), extensions.dblink_disconnect('b');
 \echo 'PASS EVA-01 concurrency: observed blocking, historical date protected, stale grade rejected'

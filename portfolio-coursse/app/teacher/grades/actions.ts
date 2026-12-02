@@ -210,9 +210,11 @@ export async function deleteEvaluationAction(formData: FormData) {
         .eq("public_id", evaluationPublicId);
 
     if (error) {
-        return { error: error.message.includes("graded_activity_cannot_be_deleted")
-            ? "La evaluación tiene notas confirmadas y no se puede eliminar."
-            : "No se pudo eliminar la evaluación" };
+        return {
+            error: error.message.includes("graded_activity_cannot_be_deleted")
+                ? "La evaluación tiene notas confirmadas y no se puede eliminar."
+                : "No se pudo eliminar la evaluación",
+        };
     }
 
     revalidatePath("/teacher/grades");
@@ -220,16 +222,28 @@ export async function deleteEvaluationAction(formData: FormData) {
 }
 
 const gradeErrors: Record<string, string> = {
-    activity_time_required: "Primero registra la fecha de realización de la actividad.",
-    group_grade_participants_unknown: "Hay pertenencias históricas sin verificar en el curso. Revisa los participantes de la actividad antes de guardar.",
-    group_grade_participants_empty: "El grupo no tiene participantes registrados en esa fecha.",
-    group_grade_legacy_unverified: "La nota anterior está bloqueada hasta verificar sus destinatarios.",
-    group_grade_conflict: "La nota cambió mientras la editabas. Revisa el valor confirmado antes de reintentar.",
-    group_grade_reason_required: "Indica un motivo de corrección de hasta 1000 caracteres.",
-    group_grade_access_denied: "No tienes permiso para guardar notas en este curso.",
-    group_grade_resource_not_found: "El grupo o la evaluación no pertenece a este curso.",
-    group_grade_invalid_initial_reason: "El primer registro no admite motivo de corrección.",
-    group_grade_invalid_value: "Ingresa una nota de 0 a 20 con hasta dos decimales.",
+    activity_time_required:
+        "Primero registra la fecha de realización de la actividad.",
+    group_grade_participants_unknown:
+        "Hay pertenencias históricas sin verificar en el curso. Revisa los participantes de la actividad antes de guardar.",
+    group_grade_participants_empty:
+        "El grupo no tiene participantes registrados en esa fecha.",
+    group_grade_legacy_unverified:
+        "La nota anterior está bloqueada hasta verificar sus destinatarios.",
+    group_grade_conflict:
+        "La nota cambió mientras la editabas. Revisa el valor confirmado antes de reintentar.",
+    group_grade_reason_required:
+        "Indica un motivo de corrección de hasta 1000 caracteres.",
+    group_grade_access_denied:
+        "No tienes permiso para guardar notas en este curso.",
+    group_grade_resource_not_found:
+        "El grupo o la evaluación no pertenece a este curso.",
+    group_grade_invalid_initial_reason:
+        "El primer registro no admite motivo de corrección.",
+    group_grade_invalid_value:
+        "Ingresa una nota de 0 a 20 con hasta dos decimales.",
+    group_grade_operation_mismatch:
+        "El identificador del intento ya corresponde a otros datos. Descarta el intento y revisa la nota.",
 };
 
 export async function saveGroupGradeAction(formData: FormData) {
@@ -237,12 +251,22 @@ export async function saveGroupGradeAction(formData: FormData) {
     const groupId = Number(formData.get("group_id"));
     const evaluationId = Number(formData.get("evaluation_id"));
     const rawGrade = String(formData.get("grade") ?? "").trim();
+    const operationId = String(formData.get("operation_id") ?? "");
     const rawRevision = formData.get("revision");
     const revision = Number(rawRevision);
 
-    if (![courseId, groupId, evaluationId].every((id) => Number.isSafeInteger(id) && id > 0)
-        || typeof rawRevision !== "string" || !/^\d+$/.test(rawRevision)
-        || !Number.isSafeInteger(revision) || revision > 2_147_483_647) {
+    if (
+        ![courseId, groupId, evaluationId].every(
+            (id) => Number.isSafeInteger(id) && id > 0,
+        ) ||
+        typeof rawRevision !== "string" ||
+        !/^\d+$/.test(rawRevision) ||
+        !Number.isSafeInteger(revision) ||
+        revision > 2_147_483_647 ||
+        !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+            operationId,
+        )
+    ) {
         return { error: "Datos del curso, grupo o evaluación inválidos" };
     }
 
@@ -252,19 +276,25 @@ export async function saveGroupGradeAction(formData: FormData) {
     }
 
     const supabase = await createClient();
-    const { data, error } = await supabase.rpc("save_group_grade", {
-        target_course_id: courseId,
-        target_group_id: groupId,
-        target_evaluation_id: evaluationId,
-        new_grade: validation.value,
-        expected_revision: revision,
-        correction_reason: String(formData.get("reason") ?? "").trim() || null,
-    }).single<{ grade: number; revision: number }>();
+    const { data, error } = await supabase
+        .rpc("save_group_grade", {
+            target_course_id: courseId,
+            target_group_id: groupId,
+            target_evaluation_id: evaluationId,
+            new_grade: validation.value,
+            expected_revision: revision,
+            correction_reason:
+                String(formData.get("reason") ?? "").trim() || null,
+            operation_id: operationId,
+        })
+        .single<{ grade: number; revision: number }>();
 
     if (error || !data) {
         const message = error?.message;
         return {
-            error: (message && gradeErrors[message]) || "Confirmación incierta. Reintenta con los mismos datos para verificar el guardado.",
+            error:
+                (message && gradeErrors[message]) ||
+                "Confirmación incierta. Reintenta con los mismos datos para verificar el guardado.",
             conflict: message === "group_grade_conflict",
         };
     }
