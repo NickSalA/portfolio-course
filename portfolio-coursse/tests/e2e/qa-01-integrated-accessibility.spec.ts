@@ -2171,7 +2171,7 @@ test.describe("EVA-07: recuperación y concurrencia", () => {
                 .click();
             await expect.poll(() => runPsql(sql)).toContain("1:0:1");
             await expect(dialog).toContainText(
-                "El movimiento ya consta en el historial. No se volvió a registrar.",
+                "Puntos registrados correctamente.",
             );
             await page.reload();
             await row.getByRole("button", { name: "Ver movimientos" }).click();
@@ -2248,7 +2248,7 @@ test.describe("EVA-07: recuperación y concurrencia", () => {
                 .getByRole("button", { name: "Continuar registro" })
                 .click();
             await expect(recovered).toContainText(
-                "El movimiento ya consta en el historial. No se volvió a registrar.",
+                "Puntos registrados correctamente.",
             );
             await expect.poll(() => runPsql(sql)).toContain("1:0:1");
             await second.page.reload();
@@ -2617,7 +2617,7 @@ test.describe("EVA-07: recuperación y concurrencia", () => {
                             })
                             .click();
                         await expect(dialog).toContainText(
-                            "El movimiento ya consta en el historial. No se volvió a registrar.",
+                            "Puntos registrados correctamente.",
                         );
                     }
                     await expect.poll(() => runPsql(sql)).toContain("1:0:1");

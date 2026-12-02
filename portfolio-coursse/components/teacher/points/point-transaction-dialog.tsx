@@ -62,7 +62,11 @@ export function PointTransactionDialog({
     const [receipt, setReceipt] = useState("");
     const [ready, setReady] = useState(false);
 
-    async function restore(pending: PointAttempt, unacknowledged = false) {
+    async function restore(
+        pending: PointAttempt,
+        unacknowledged = false,
+        justRegistered = false,
+    ) {
         const outcome = await checkPointReceipt(
             course,
             period,
@@ -105,7 +109,9 @@ export function PointTransactionDialog({
             setMessage(
                 outcome === "voided"
                     ? "El movimiento consta como anulado. No se volvió a registrar."
-                    : "El movimiento ya consta en el historial. No se volvió a registrar.",
+                    : justRegistered
+                      ? "Puntos registrados correctamente."
+                      : "El movimiento ya consta en el historial. No se volvió a registrar.",
             );
             return;
         }
@@ -288,7 +294,11 @@ export function PointTransactionDialog({
                             if (result === "confirmed") {
                                 confirmedByServer = true;
                                 setReady(false);
-                                await restore({ id, points, reason }, true);
+                                await restore(
+                                    { id, points, reason },
+                                    true,
+                                    true,
+                                );
                                 setReady(true);
                                 router.refresh();
                             } else {

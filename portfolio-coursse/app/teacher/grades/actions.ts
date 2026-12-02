@@ -10,45 +10,42 @@ export async function addEvaluationAction(formData: FormData) {
         formData.get("course_public_id") ?? "",
     ).trim();
     const name = String(formData.get("name") ?? "").trim();
+    const performedAt = String(formData.get("performed_at") ?? "").trim();
 
     if (!coursePublicId || !name) {
         return { error: "Datos incompletos" };
     }
 
-    const supabase = await createClient();
-    const { data: course, error: courseError } = await supabase
-        .from("courses")
-        .select("id")
-        .eq("public_id", coursePublicId)
-        .single();
-
-    if (courseError || !course) {
-        return { error: "Curso no encontrado" };
+    if (
+        performedAt &&
+        (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(performedAt) ||
+            Number.isNaN(Date.parse(performedAt)))
+    ) {
+        return {
+            error: "Indica una fecha y hora válidas para la actividad anterior",
+        };
     }
 
-    // Calculate next position
-    const { data: existing } = await supabase
-        .from("course_evaluations")
-        .select("position")
-        .eq("course_id", course.id)
-        .order("position", { ascending: false })
-        .limit(1);
-
-    const nextPosition = (existing?.[0]?.position ?? 0) + 1;
-
-    const { error: insertError } = await supabase
-        .from("course_evaluations")
-        .insert({
-            course_id: course.id,
-            name,
-            position: nextPosition,
-        });
+    const supabase = await createClient();
+    const { error: insertError } = await supabase.rpc(
+        "create_dated_evaluation",
+        {
+            course_public_id: coursePublicId,
+            evaluation_name: name,
+            activity_at: performedAt || null,
+        },
+    );
 
     if (insertError) {
         if (insertError.code === "23505") {
             return { error: "Ya existe una evaluación con ese nombre" };
         }
-        return { error: "No se pudo crear la evaluación" };
+        if (insertError.code === "22023") {
+            return { error: "La fecha y hora deben ser válidas y no futuras" };
+        }
+        return {
+            error: "No se pudo crear la evaluación; comprueba tus permisos",
+        };
     }
 
     revalidatePath("/teacher/grades");
