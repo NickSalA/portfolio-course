@@ -30,9 +30,53 @@ begin
   end if;
 end $$;
 
+select set_config('qa.course_b_public_id', public_id::text, true)
+from public.courses where id = :course_b_id \g /dev/null
+select set_config('qa.course_a_public_id', public_id::text, true)
+from public.courses where id = :course_a_id \g /dev/null
 set local role authenticated;
 select set_config('request.jwt.claims', '{"amr":[{"method":"oauth"}]}', true) \g /dev/null
 select set_config('request.jwt.claim.sub', :teacher_a, true) \g /dev/null
+
+do $$
+declare
+  course_uuid uuid := (select public_id from public.courses where id = current_setting('qa.course_a_id')::bigint);
+  other_uuid uuid := current_setting('qa.course_b_public_id')::uuid;
+  created_id bigint;
+  historical timestamptz := current_setting('qa.move_at')::timestamptz;
+begin
+  created_id := public.create_dated_evaluation(course_uuid, 'QA current');
+  if (select performed_at from public.course_evaluations where id = created_id) is distinct from statement_timestamp() then
+    raise exception 'FAIL: default evaluation instant';
+  end if;
+  created_id := public.create_dated_evaluation(course_uuid, 'QA historical', historical);
+  if (select performed_at from public.course_evaluations where id = created_id) is distinct from historical then
+    raise exception 'FAIL: historical evaluation instant';
+  end if;
+  begin
+    perform public.create_dated_evaluation(course_uuid, 'QA future', statement_timestamp() + interval '1 day');
+    raise exception 'FAIL: future evaluation accepted';
+  exception when invalid_parameter_value then null; end;
+  if exists (select 1 from public.course_evaluations where name = 'QA future' and course_id = current_setting('qa.course_a_id')::bigint) then
+    raise exception 'FAIL: failed creation left an evaluation';
+  end if;
+  begin
+    perform public.create_dated_evaluation(other_uuid, 'QA unauthorized');
+    raise exception 'FAIL: cross-course creation accepted';
+  exception when insufficient_privilege then null; end;
+  begin
+    perform public.create_dated_evaluation(course_uuid, '   ');
+    raise exception 'FAIL: blank evaluation name accepted';
+  exception when invalid_parameter_value then null; end;
+  begin
+    perform public.create_dated_evaluation(course_uuid, 'QA historical', historical);
+    raise exception 'FAIL: duplicate evaluation accepted';
+  exception when unique_violation then null; end;
+  if (select count(*) from public.course_evaluations where course_id = current_setting('qa.course_a_id')::bigint and name = 'QA historical') <> 1
+     or (select performed_at from public.course_evaluations where id = created_id) is distinct from historical then
+    raise exception 'FAIL: duplicate creation changed existing evaluation';
+  end if;
+end $$;
 
 do $$
 declare
@@ -117,6 +161,10 @@ select set_config('request.jwt.claim.sub', :student_1, true) \g /dev/null
 do $$
 begin
   begin
+    perform public.create_dated_evaluation(current_setting('qa.course_a_public_id')::uuid, 'Student creation');
+    raise exception 'FAIL: student created evaluation';
+  exception when insufficient_privilege then null; end;
+  begin
     perform * from public.resolve_activity_participants(current_setting('qa.course_a_id')::bigint, current_setting('qa.eval_a_t1_id')::bigint);
     raise exception 'FAIL: student read participants';
   exception when insufficient_privilege then null; end;
@@ -129,6 +177,10 @@ reset role;
 set local role anon;
 do $$
 begin
+  begin
+    perform public.create_dated_evaluation(current_setting('qa.course_b_public_id')::uuid, 'Anonymous creation');
+    raise exception 'FAIL: anonymous created evaluation';
+  exception when insufficient_privilege then null; end;
   begin
     perform * from public.resolve_activity_participants(current_setting('qa.course_a_id')::bigint, current_setting('qa.eval_a_t1_id')::bigint);
     raise exception 'FAIL: anonymous read participants';

@@ -63,13 +63,14 @@ export default async function PointsPage({
                         )
                     }
                 />
-                {error === "transaction" && (
+                {(error === "transaction" || error === "uncertain") && (
                     <p
                         role="alert"
                         className="mt-6 rounded-xl border border-danger bg-surface px-4 py-3 text-sm text-danger"
                     >
-                        No se pudo registrar o anular el movimiento. Comprueba
-                        los datos e inténtalo de nuevo.
+                        {error === "uncertain"
+                            ? "No se pudo confirmar el resultado. Actualiza el historial: si era un registro, abre los movimientos para recuperarlo; si era una anulación, comprueba si ya figura como anulado."
+                            : "Operación rechazada. Comprueba el contexto, los datos y el historial antes de reintentar."}
                     </p>
                 )}
                 {selectedPeriod && (

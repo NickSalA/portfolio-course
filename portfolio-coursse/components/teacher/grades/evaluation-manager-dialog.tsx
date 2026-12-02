@@ -102,6 +102,8 @@ export function EvaluationManagerDialog({
     >;
 }) {
     const [name, setName] = useState("");
+    const [historical, setHistorical] = useState(false);
+    const [historicalAt, setHistoricalAt] = useState("");
     const [error, setError] = useState<string | null>(null);
     const [isPending, startTransition] = useTransition();
     const titleId = useId();
@@ -127,6 +129,20 @@ export function EvaluationManagerDialog({
         const formData = new FormData();
         formData.set("course_public_id", coursePublicId);
         formData.set("name", name.trim());
+        if (historical) {
+            const date = new Date(historicalAt);
+            if (
+                !historicalAt ||
+                Number.isNaN(date.getTime()) ||
+                date.getTime() > Date.now()
+            ) {
+                setError(
+                    "Indica una fecha y hora anteriores o actuales válidas.",
+                );
+                return;
+            }
+            formData.set("performed_at", date.toISOString());
+        }
 
         startTransition(async () => {
             const res = await addEvaluationAction(formData);
@@ -134,6 +150,8 @@ export function EvaluationManagerDialog({
                 setError(res.error);
             } else {
                 setName("");
+                setHistorical(false);
+                setHistoricalAt("");
             }
         });
     }
@@ -159,18 +177,27 @@ export function EvaluationManagerDialog({
         });
     }
 
-    function handleDialogKeyDown(event: React.KeyboardEvent<HTMLDialogElement>) {
+    function handleDialogKeyDown(
+        event: React.KeyboardEvent<HTMLDialogElement>,
+    ) {
         if (event.key !== "Tab" || !dialogRef.current) return;
         const candidates = Array.from(
             dialogRef.current.querySelectorAll<HTMLElement>(
                 'button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), a[href], summary, [tabindex]:not([tabindex="-1"])',
             ),
         ).filter((el) => {
-            if (el.offsetParent === null && getComputedStyle(el).position !== "fixed") {
+            if (
+                el.offsetParent === null &&
+                getComputedStyle(el).position !== "fixed"
+            ) {
                 return false;
             }
             const parentDetails = el.closest("details");
-            if (parentDetails && !parentDetails.open && el.tagName.toLowerCase() !== "summary") {
+            if (
+                parentDetails &&
+                !parentDetails.open &&
+                el.tagName.toLowerCase() !== "summary"
+            ) {
                 return false;
             }
             return true;
@@ -180,7 +207,11 @@ export function EvaluationManagerDialog({
         const last = candidates[candidates.length - 1];
         const active = document.activeElement as HTMLElement | null;
         if (event.shiftKey) {
-            if (!active || active === first || !dialogRef.current.contains(active)) {
+            if (
+                !active ||
+                active === first ||
+                !dialogRef.current.contains(active)
+            ) {
                 event.preventDefault();
                 last.focus();
             }
@@ -256,12 +287,9 @@ export function EvaluationManagerDialog({
                         </button>
                     </div>
 
-                    <p
-                        id={descriptionId}
-                        className="mt-2 text-sm text-muted"
-                    >
-                        Agrega o elimina las evaluaciones del curso (ej. T1,
-                        T2, Parcial, etc.).
+                    <p id={descriptionId} className="mt-2 text-sm text-muted">
+                        Agrega o elimina las evaluaciones del curso (ej. T1, T2,
+                        Parcial, etc.).
                     </p>
 
                     {error && (
@@ -273,23 +301,58 @@ export function EvaluationManagerDialog({
                         </div>
                     )}
 
-                    <form onSubmit={handleAdd} className="mt-4 flex gap-2">
-                        <input
-                            type="text"
-                            aria-label="Nombre de la nueva evaluación"
-                            value={name}
-                            onChange={(e) => setName(e.target.value)}
-                            placeholder="Ej. T4, Examen Final..."
-                            disabled={isPending}
-                            className="min-h-9 flex-1 rounded-xl border border-border bg-surface px-3 py-2 text-sm outline-none focus-visible:border-accent focus-visible:ring-2 focus-visible:ring-accent"
-                        />
-                        <button
-                            type="submit"
-                            disabled={isPending || !name.trim()}
-                            className="min-h-9 rounded-xl bg-accent px-4 py-2 text-sm font-semibold text-on-accent transition hover:bg-accent-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-50"
-                        >
-                            {isPending ? "..." : "Añadir"}
-                        </button>
+                    <form onSubmit={handleAdd} className="mt-4 space-y-2">
+                        <div className="flex gap-2">
+                            <input
+                                type="text"
+                                aria-label="Nombre de la nueva evaluación"
+                                value={name}
+                                onChange={(e) => setName(e.target.value)}
+                                placeholder="Ej. T4, Examen Final..."
+                                disabled={isPending}
+                                className="min-h-9 flex-1 rounded-xl border border-border bg-surface px-3 py-2 text-sm outline-none focus-visible:border-accent focus-visible:ring-2 focus-visible:ring-accent"
+                            />
+                            <button
+                                type="submit"
+                                disabled={isPending || !name.trim()}
+                                className="min-h-9 rounded-xl bg-accent px-4 py-2 text-sm font-semibold text-on-accent transition hover:bg-accent-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-50"
+                            >
+                                {isPending ? "..." : "Añadir"}
+                            </button>
+                        </div>
+                        <label className="flex items-center gap-2 text-xs">
+                            <input
+                                type="checkbox"
+                                checked={historical}
+                                onChange={(event) =>
+                                    setHistorical(event.target.checked)
+                                }
+                                disabled={isPending}
+                            />
+                            Registrar una actividad anterior
+                        </label>
+                        {historical ? (
+                            <label className="block text-xs">
+                                Fecha y hora reales (hora local del
+                                dispositivo). Son necesarias para determinar la
+                                participación histórica; no inventes la hora.
+                                <input
+                                    type="datetime-local"
+                                    required
+                                    value={historicalAt}
+                                    onChange={(event) =>
+                                        setHistoricalAt(event.target.value)
+                                    }
+                                    disabled={isPending}
+                                    className="mt-1 block min-h-9 w-full rounded-lg border border-border bg-surface px-2 py-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                                />
+                            </label>
+                        ) : (
+                            <p className="text-xs text-muted">
+                                Se registrará el instante actual al crear la
+                                evaluación.
+                            </p>
+                        )}
                     </form>
 
                     <div className="mt-5 max-h-60 divide-y divide-border overflow-y-auto rounded-2xl border border-border">
@@ -299,10 +362,7 @@ export function EvaluationManagerDialog({
                             </p>
                         ) : (
                             evaluations.map((ev) => (
-                                <div
-                                    key={ev.id}
-                                    className="px-4 py-3 text-sm"
-                                >
+                                <div key={ev.id} className="px-4 py-3 text-sm">
                                     <div className="flex items-center justify-between">
                                         <span className="font-medium">
                                             {ev.name}
@@ -313,8 +373,7 @@ export function EvaluationManagerDialog({
                                                 handleDelete(ev.public_id)
                                             }
                                             disabled={
-                                                isPending ||
-                                                !!ev.performed_at
+                                                isPending || !!ev.performed_at
                                             }
                                             title={
                                                 ev.performed_at
@@ -331,9 +390,7 @@ export function EvaluationManagerDialog({
                                             <p>
                                                 Realización:{" "}
                                                 <time
-                                                    dateTime={
-                                                        ev.performed_at
-                                                    }
+                                                    dateTime={ev.performed_at}
                                                 >
                                                     {formatActivityDateLima(
                                                         ev.performed_at,
@@ -352,16 +409,14 @@ export function EvaluationManagerDialog({
                                                     Consultar participación
                                                     histórica
                                                 </summary>
-                                                {participantsByEvaluation[
-                                                    ev.id
-                                                ]?.error ||
+                                                {participantsByEvaluation[ev.id]
+                                                    ?.error ||
                                                 !participantsByEvaluation[
                                                     ev.id
                                                 ] ? (
                                                     <p role="alert">
-                                                        No se pudo consultar
-                                                        la participación
-                                                        histórica.
+                                                        No se pudo consultar la
+                                                        participación histórica.
                                                     </p>
                                                 ) : participantsByEvaluation[
                                                       ev.id
@@ -376,9 +431,7 @@ export function EvaluationManagerDialog({
                                                         {participantsByEvaluation[
                                                             ev.id
                                                         ].rows.map(
-                                                            (
-                                                                participant,
-                                                            ) => (
+                                                            (participant) => (
                                                                 <li
                                                                     key={`${participant.authorization_id}-${participant.enrollment_id ?? "sin-matricula"}`}
                                                                 >
@@ -411,12 +464,11 @@ export function EvaluationManagerDialog({
                                                 )}
                                             </details>
                                             <p>
-                                                La lista solo incluye
-                                                registros retenidos; no
-                                                garantiza un padrón
-                                                histórico completo. Resuelve
-                                                los casos desconocidos antes
-                                                de atribuir resultados.
+                                                La lista solo incluye registros
+                                                retenidos; no garantiza un
+                                                padrón histórico completo.
+                                                Resuelve los casos desconocidos
+                                                antes de atribuir resultados.
                                             </p>
                                         </div>
                                     ) : (

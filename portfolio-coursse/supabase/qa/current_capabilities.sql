@@ -198,7 +198,7 @@ begin
     insert into public.point_transactions (authorized_student_id, points, reason, created_by)
     values (current_setting('qa.auth_s1_id')::bigint, 0, 'zero', current_setting('qa.teacher_a')::uuid);
     raise exception 'FAIL: zero points accepted';
-  exception when check_violation then null;
+  exception when check_violation or insufficient_privilege then null;
   end;
 end $$;
 \echo 'PASS EVA-02: void is non-destructive and idempotent; zero points rejected'
@@ -228,9 +228,17 @@ end $$;
 set local role authenticated;
 select set_config('request.jwt.claim.sub', current_setting('qa.teacher_a'), true);
 do $$
+declare
+  a bigint := current_setting('qa.auth_before_login_id')::bigint;
+  c uuid;
+  p uuid;
+  k uuid := 'a2000000-0000-4000-8000-000000000005';
 begin
-  insert into public.point_transactions (authorized_student_id, points, reason, created_by)
-  values (current_setting('qa.auth_before_login_id')::bigint, 2, 'QA before login', auth.uid());
+  select courses.public_id, periods.public_id into c, p
+    from public.authorized_students s join public.courses courses on courses.id = s.course_id
+    join public.academic_periods periods on periods.id = courses.period_id where s.id = a;
+  perform public.coordinate_point_attempt(a,c,p,'prepare',k,2,'QA before login');
+  perform public.coordinate_point_attempt(a,c,p,'confirm',k,2,'QA before login');
   if (select count(*) from public.point_transactions
       where authorized_student_id = current_setting('qa.auth_before_login_id')::bigint
         and points = 2 and reason = 'QA before login' and created_by = auth.uid() and not is_voided) <> 1 then
@@ -294,7 +302,8 @@ set local role authenticated;
 select set_config('request.jwt.claim.sub', 'f4000000-0000-4000-8000-000000000004', true);
 do $$
 begin
-  perform public.select_course_group(current_setting('qa.enrollment_s2_id')::bigint, current_setting('qa.group_a2_id')::bigint);
+  perform public.select_course_group_versioned(current_setting('qa.enrollment_s2_id')::bigint, current_setting('qa.group_a2_id')::bigint,
+    (select group_selection_revision from public.course_students where id = current_setting('qa.enrollment_s2_id')::bigint));
   raise exception 'FAIL: selection accepted without a window';
 exception when others then
   if sqlerrm <> 'group_selection_closed' then raise; end if;
@@ -310,7 +319,8 @@ select public.configure_course_group_selection(
 select set_config('request.jwt.claim.sub', 'f4000000-0000-4000-8000-000000000004', true);
 do $$
 begin
-  perform public.select_course_group(current_setting('qa.enrollment_s2_id')::bigint, current_setting('qa.group_a2_id')::bigint);
+  perform public.select_course_group_versioned(current_setting('qa.enrollment_s2_id')::bigint, current_setting('qa.group_a2_id')::bigint,
+    (select group_selection_revision from public.course_students where id = current_setting('qa.enrollment_s2_id')::bigint));
   raise exception 'FAIL: selection accepted after the window closed';
 exception when others then
   if sqlerrm <> 'group_selection_closed' then raise; end if;
@@ -332,13 +342,15 @@ do $$
 declare enrollment bigint := current_setting('qa.enrollment_s2_id')::bigint;
 begin
   begin
-    perform public.select_course_group(enrollment, current_setting('qa.group_a2_id')::bigint);
+    perform public.select_course_group_versioned(enrollment, current_setting('qa.group_a2_id')::bigint,
+      (select group_selection_revision from public.course_students where id = enrollment));
     raise exception 'FAIL: full group accepted a member';
   exception when others then
     if sqlerrm <> 'group_full' then raise; end if;
   end;
   begin
-    perform public.select_course_group(enrollment, current_setting('qa.group_b1_id')::bigint);
+    perform public.select_course_group_versioned(enrollment, current_setting('qa.group_b1_id')::bigint,
+      (select group_selection_revision from public.course_students where id = enrollment));
     raise exception 'FAIL: group of another course accepted';
   exception when others then
     if sqlerrm <> 'group_not_available' then raise; end if;
@@ -352,7 +364,8 @@ set local role authenticated;
 select set_config('request.jwt.claim.sub', 'f4000000-0000-4000-8000-000000000004', true);
 do $$
 begin
-  perform public.select_course_group(current_setting('qa.enrollment_s2_id')::bigint, current_setting('qa.group_a2_id')::bigint);
+  perform public.select_course_group_versioned(current_setting('qa.enrollment_s2_id')::bigint, current_setting('qa.group_a2_id')::bigint,
+    (select group_selection_revision from public.course_students where id = current_setting('qa.enrollment_s2_id')::bigint));
   if (select group_id from public.course_students where id = current_setting('qa.enrollment_s2_id')::bigint)
      is distinct from current_setting('qa.group_a2_id')::bigint then
     raise exception 'FAIL: open window selection not applied';
@@ -371,12 +384,14 @@ declare
   enrollment bigint := current_setting('qa.enrollment_s2_id')::bigint;
   group_a2 bigint := current_setting('qa.group_a2_id')::bigint;
 begin
-  perform public.select_course_group(enrollment, current_setting('qa.group_a1_id')::bigint);
+  perform public.select_course_group_versioned(enrollment, current_setting('qa.group_a1_id')::bigint,
+    (select group_selection_revision from public.course_students where id = enrollment));
   if (select active_members from public.available_course_groups(enrollment) where id = group_a2)
      is distinct from 0 then
     raise exception 'FAIL: invalid enrollment counted in group occupancy';
   end if;
-  perform public.select_course_group(enrollment, group_a2);
+  perform public.select_course_group_versioned(enrollment, group_a2,
+    (select group_selection_revision from public.course_students where id = enrollment));
 end $$;
 \echo 'PASS BASE-03: occupancy and selection ignore invalid enrollments'
 

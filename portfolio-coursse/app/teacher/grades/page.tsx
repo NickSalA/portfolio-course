@@ -146,7 +146,11 @@ export default async function GradesPage({
         gradesUnavailable = Boolean(gradesError);
 
         const gradesByGroup: Record<number, Record<number, GradeRecord>> = {};
-        const gradeRows: (GradeRecord & { group_id: number })[] = Array.isArray(rawGrades) ? rawGrades : [];
+        const gradeRows: (GradeRecord & { group_id: number })[] = Array.isArray(
+            rawGrades,
+        )
+            ? rawGrades
+            : [];
         for (const grade of gradeRows) {
             if (!gradesByGroup[grade.group_id]) {
                 gradesByGroup[grade.group_id] = {};
@@ -272,8 +276,10 @@ export default async function GradesPage({
                             </div>
                         ) : (
                             <GroupGradesTable
-                                key={selectedCourse.id}
+                                key={`${user.id}:${selectedPeriod!.id}:${selectedCourse.id}`}
                                 courseId={selectedCourse.id}
+                                userId={user.id}
+                                periodId={selectedPeriod!.id}
                                 courseName={selectedCourse.name}
                                 groups={groupsData}
                                 evaluations={evaluations}

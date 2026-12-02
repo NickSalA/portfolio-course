@@ -5,6 +5,18 @@ export type GradeRecord = {
 	participants?: string[] | null;
 };
 
+export function savedGradeRecipients(
+	server: GradeRecord | undefined,
+	current: GradeRecord | undefined,
+): string[] | null {
+	if (!server || !current || current.grade === null || current.revision <= 0 ||
+		server.evaluation_id !== current.evaluation_id || server.revision !== current.revision ||
+		server.grade !== current.grade) {
+		return null;
+	}
+	return server.participants ?? null;
+}
+
 export type ActivityParticipantRow = {
 	enrollment_id: number | null;
 	authorization_id: number;

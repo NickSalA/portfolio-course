@@ -18,7 +18,13 @@ set local role authenticated;
 select set_config('request.jwt.claims', '{"amr":[{"method":"oauth"}]}', true),
        set_config('request.jwt.claim.sub', :teacher_a, true) \g /dev/null
 select public.set_activity_performed_at(:course_a_id, :eval_a_t1_id, :'before_move') \g /dev/null
-select * from public.save_group_grade(:course_a_id, :eval_a_t1_id, :group_a1_id, 14, 0) \g /dev/null
+reset role;
+update public.course_students set group_id = :group_a1_id where id = :enrollment_s1_id;
+set local role authenticated;
+select * from pg_temp.qa_save_grade(:course_a_id, :eval_a_t1_id, :group_a1_id, 14, 0) \g /dev/null
+reset role;
+update public.course_students set group_id = :group_a2_id where id = :enrollment_s1_id;
+set local role authenticated;
 
 -- S1 submits both claim types via REC-02 RPCs.
 select set_config('request.jwt.claim.sub', :student_1, true) \g /dev/null
@@ -175,4 +181,3 @@ reset role;
 
 rollback;
 \echo 'PASS REC-03: ordered teacher transitions, final response, non-reopening, and academic separation'
-

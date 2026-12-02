@@ -2,6 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { validateGradeInput } from "@/lib/teacher/grade-matrix";
+import { parseGradeRecovery } from "@/lib/teacher/grade-attempt";
 import { createClient } from "@/lib/supabase/server";
 
 export async function addEvaluationAction(formData: FormData) {
@@ -9,45 +10,42 @@ export async function addEvaluationAction(formData: FormData) {
         formData.get("course_public_id") ?? "",
     ).trim();
     const name = String(formData.get("name") ?? "").trim();
+    const performedAt = String(formData.get("performed_at") ?? "").trim();
 
     if (!coursePublicId || !name) {
         return { error: "Datos incompletos" };
     }
 
-    const supabase = await createClient();
-    const { data: course, error: courseError } = await supabase
-        .from("courses")
-        .select("id")
-        .eq("public_id", coursePublicId)
-        .single();
-
-    if (courseError || !course) {
-        return { error: "Curso no encontrado" };
+    if (
+        performedAt &&
+        (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(performedAt) ||
+            Number.isNaN(Date.parse(performedAt)))
+    ) {
+        return {
+            error: "Indica una fecha y hora válidas para la actividad anterior",
+        };
     }
 
-    // Calculate next position
-    const { data: existing } = await supabase
-        .from("course_evaluations")
-        .select("position")
-        .eq("course_id", course.id)
-        .order("position", { ascending: false })
-        .limit(1);
-
-    const nextPosition = (existing?.[0]?.position ?? 0) + 1;
-
-    const { error: insertError } = await supabase
-        .from("course_evaluations")
-        .insert({
-            course_id: course.id,
-            name,
-            position: nextPosition,
-        });
+    const supabase = await createClient();
+    const { error: insertError } = await supabase.rpc(
+        "create_dated_evaluation",
+        {
+            course_public_id: coursePublicId,
+            evaluation_name: name,
+            activity_at: performedAt || null,
+        },
+    );
 
     if (insertError) {
         if (insertError.code === "23505") {
             return { error: "Ya existe una evaluación con ese nombre" };
         }
-        return { error: "No se pudo crear la evaluación" };
+        if (insertError.code === "22023") {
+            return { error: "La fecha y hora deben ser válidas y no futuras" };
+        }
+        return {
+            error: "No se pudo crear la evaluación; comprueba tus permisos",
+        };
     }
 
     revalidatePath("/teacher/grades");
@@ -210,9 +208,13 @@ export async function deleteEvaluationAction(formData: FormData) {
         .eq("public_id", evaluationPublicId);
 
     if (error) {
-        return { error: error.message.includes("graded_activity_cannot_be_deleted")
-            ? "La evaluación tiene notas confirmadas y no se puede eliminar."
-            : "No se pudo eliminar la evaluación" };
+        return {
+            error: error.message.includes("grade_attempt_unresolved")
+                ? "La evaluación tiene intentos de nota sin resolver. Confírmalos o abandónalos y reconoce las confirmaciones antes de eliminarla."
+                : error.message.includes("graded_activity_cannot_be_deleted")
+                  ? "La evaluación tiene notas confirmadas y no se puede eliminar."
+                  : "No se pudo eliminar la evaluación",
+        };
     }
 
     revalidatePath("/teacher/grades");
@@ -220,54 +222,172 @@ export async function deleteEvaluationAction(formData: FormData) {
 }
 
 const gradeErrors: Record<string, string> = {
-    activity_time_required: "Primero registra la fecha de realización de la actividad.",
-    group_grade_participants_unknown: "Hay pertenencias históricas sin verificar en el curso. Revisa los participantes de la actividad antes de guardar.",
-    group_grade_participants_empty: "El grupo no tiene participantes registrados en esa fecha.",
-    group_grade_legacy_unverified: "La nota anterior está bloqueada hasta verificar sus destinatarios.",
-    group_grade_conflict: "La nota cambió mientras la editabas. Revisa el valor confirmado antes de reintentar.",
-    group_grade_reason_required: "Indica un motivo de corrección de hasta 1000 caracteres.",
-    group_grade_access_denied: "No tienes permiso para guardar notas en este curso.",
-    group_grade_resource_not_found: "El grupo o la evaluación no pertenece a este curso.",
-    group_grade_invalid_value: "Ingresa una nota de 0 a 20 con hasta dos decimales.",
+    activity_time_required:
+        "Primero registra la fecha de realización de la actividad.",
+    group_grade_participants_unknown:
+        "Hay pertenencias históricas sin verificar en el curso. Revisa los participantes de la actividad antes de guardar.",
+    group_grade_participants_empty:
+        "El grupo no tiene integrantes activos autorizados para recibir la nota.",
+    group_grade_all_active_participants_already_attributed:
+        "Los integrantes activos de este grupo ya tienen una nota asignada en otro grupo para esta evaluación.",
+    group_grade_legacy_unverified:
+        "La nota anterior está bloqueada hasta verificar sus destinatarios.",
+    group_grade_conflict:
+        "La nota cambió mientras la editabas. Revisa el valor confirmado antes de reintentar.",
+    group_grade_reason_required:
+        "Indica un motivo de corrección de hasta 1000 caracteres.",
+    group_grade_access_denied:
+        "No tienes permiso para guardar notas en este curso.",
+    group_grade_resource_not_found:
+        "El grupo o la evaluación no pertenece a este curso.",
+    group_grade_invalid_initial_reason:
+        "El primer registro no admite motivo de corrección.",
+    group_grade_invalid_value:
+        "Ingresa una nota de 0 a 20 con hasta dos decimales.",
+    group_grade_operation_mismatch:
+        "El identificador del intento ya corresponde a otros datos. Descarta el intento y revisa la nota.",
+    grade_confirmation_unacknowledged:
+        "Hay una confirmación anterior sin reconocer. Recarga y revísala antes de confirmar este intento.",
+    grade_attempt_foreign_actor:
+        "El intento pertenece al docente anterior. Puedes abandonarlo, pero no confirmarlo en su nombre.",
 };
 
-export async function saveGroupGradeAction(formData: FormData) {
+export async function discoverCourseGradesAction(courseId: number) {
+    if (!Number.isSafeInteger(courseId) || courseId <= 0)
+        return { error: "Curso inválido" };
+    const supabase = await createClient();
+    const { data, error } = await supabase.rpc(
+        "discover_course_grade_attempts",
+        { target_course_id: courseId },
+    );
+    if (error || !Array.isArray(data))
+        return { error: "No se pudo comprobar la recuperación de notas." };
+    try {
+        const recoveries: Record<
+            string,
+            ReturnType<typeof parseGradeRecovery>
+        > = {};
+        for (const item of data) {
+            if (
+                !item ||
+                typeof item !== "object" ||
+                !Number.isSafeInteger(item.group_id) ||
+                item.group_id <= 0 ||
+                !Number.isSafeInteger(item.evaluation_id) ||
+                item.evaluation_id <= 0
+            )
+                throw new Error("invalid context");
+            const key = `${item.group_id}-${item.evaluation_id}`;
+            if (recoveries[key]) throw new Error("duplicate context");
+            recoveries[key] = parseGradeRecovery(item);
+        }
+        return { recoveries };
+    } catch {
+        return { error: "Respuesta de recuperación inválida." };
+    }
+}
+
+export async function coordinateGradeAction(formData: FormData) {
+    const operation = String(formData.get("operation") ?? "");
     const courseId = Number(formData.get("course_id"));
     const groupId = Number(formData.get("group_id"));
     const evaluationId = Number(formData.get("evaluation_id"));
     const rawGrade = String(formData.get("grade") ?? "").trim();
+    const operationId = String(formData.get("operation_id") ?? "");
     const rawRevision = formData.get("revision");
     const revision = Number(rawRevision);
 
-    if (![courseId, groupId, evaluationId].every((id) => Number.isSafeInteger(id) && id > 0)
-        || typeof rawRevision !== "string" || !/^\d+$/.test(rawRevision)
-        || !Number.isSafeInteger(revision) || revision > 2_147_483_647) {
+    if (
+        ![courseId, groupId, evaluationId].every(
+            (id) => Number.isSafeInteger(id) && id > 0,
+        ) ||
+        !["discover", "prepare", "confirm", "abandon", "acknowledge"].includes(
+            operation,
+        ) ||
+        (operation !== "discover" &&
+            (typeof rawRevision !== "string" ||
+                !/^\d+$/.test(rawRevision) ||
+                !Number.isSafeInteger(revision) ||
+                revision > 2_147_483_647 ||
+                !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+                    operationId,
+                )))
+    ) {
         return { error: "Datos del curso, grupo o evaluación inválidos" };
     }
 
     const validation = validateGradeInput(rawGrade);
-    if (!validation.ok) {
+    if (operation !== "discover" && !validation.ok) {
         return { error: validation.message };
     }
 
     const supabase = await createClient();
-    const { data, error } = await supabase.rpc("save_group_grade", {
+    const { data, error } = await supabase.rpc("coordinate_grade_attempt", {
         target_course_id: courseId,
         target_group_id: groupId,
         target_evaluation_id: evaluationId,
-        new_grade: validation.value,
-        expected_revision: revision,
-        correction_reason: String(formData.get("reason") ?? "").trim() || null,
-    }).single<{ grade: number; revision: number }>();
+        operation,
+        ...(operation === "discover"
+            ? {}
+            : {
+                  attempt_id: operationId,
+                  attempt_grade: validation.ok ? validation.value : null,
+                  attempt_revision: revision,
+                  attempt_reason:
+                      String(formData.get("reason") ?? "").trim() || null,
+              }),
+    });
 
-    if (error || !data) {
+    if (error) {
         const message = error?.message;
         return {
-            error: (message && gradeErrors[message]) || "No se pudo guardar la nota",
+            error:
+                (message && gradeErrors[message]) ||
+                "Confirmación incierta. Reintenta con los mismos datos para verificar el guardado.",
             conflict: message === "group_grade_conflict",
         };
     }
 
-    revalidatePath("/teacher/grades");
-    return { grade: data.grade, revision: data.revision };
+    if (data === null && operation === "discover") return { recovery: null };
+    try {
+        let recovery = parseGradeRecovery(data);
+        if (
+            recovery.state === "confirmed" &&
+            !recovery.acknowledged &&
+            recovery.canManage
+        ) {
+            const acknowledged = await supabase.rpc(
+                "coordinate_grade_attempt",
+                {
+                    target_course_id: courseId,
+                    target_group_id: groupId,
+                    target_evaluation_id: evaluationId,
+                    operation: "acknowledge",
+                    attempt_id: recovery.attempt.operationId,
+                    attempt_grade: Number(recovery.attempt.value),
+                    attempt_revision: recovery.attempt.revision,
+                    attempt_reason: recovery.attempt.reason || null,
+                },
+            );
+            if (acknowledged.error)
+                return {
+                    error: "La nota se confirmó, pero no se pudo completar su recuperación. Reintenta.",
+                    conflict: false,
+                };
+            const receipt = parseGradeRecovery(acknowledged.data);
+            if (
+                receipt.state !== "confirmed" ||
+                !receipt.acknowledged ||
+                receipt.attempt.operationId !== recovery.attempt.operationId
+            )
+                throw new Error("Invalid acknowledgement");
+            recovery = receipt;
+        }
+        if (recovery.state === "confirmed") revalidatePath("/teacher/grades");
+        return { recovery };
+    } catch {
+        return {
+            error: "Respuesta de recuperación inválida. Reintenta antes de continuar.",
+        };
+    }
 }

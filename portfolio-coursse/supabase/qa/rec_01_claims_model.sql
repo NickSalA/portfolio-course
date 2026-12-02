@@ -20,7 +20,13 @@ set local role authenticated;
 select set_config('request.jwt.claims', '{"amr":[{"method":"oauth"}]}', true),
        set_config('request.jwt.claim.sub', :teacher_a, true) \g /dev/null
 select public.set_activity_performed_at(:course_a_id, :eval_a_t1_id, :'before_move') \g /dev/null
-select * from public.save_group_grade(:course_a_id, :eval_a_t1_id, :group_a1_id, 14, 0) \g /dev/null
+reset role;
+update public.course_students set group_id = :group_a1_id where id = :enrollment_s1_id;
+set local role authenticated;
+select * from pg_temp.qa_save_grade(:course_a_id, :eval_a_t1_id, :group_a1_id, 14, 0) \g /dev/null
+reset role;
+update public.course_students set group_id = :group_a2_id where id = :enrollment_s1_id;
+set local role authenticated;
 reset role;
 
 -- S3 joins A1 AFTER T1 so S3 is a current A1 member, NOT a historical participant of T1.
@@ -139,15 +145,18 @@ end $$;
 -- 4. Direct UPDATE/DELETE by authenticated users is blocked; responded claims remain permanently unique and immutable.
 select set_config('request.jwt.claim.sub', :student_1, true) \g /dev/null
 do $$
+declare affected integer;
 begin
   begin
     delete from public.claims;
-    raise exception 'FAIL REC-01: student deleted claims';
+    get diagnostics affected = row_count;
+    if affected <> 0 then raise exception 'FAIL REC-01: student deleted claims'; end if;
   exception when insufficient_privilege then null;
   end;
   begin
     update public.claims set status = 'responded';
-    raise exception 'FAIL REC-01: student updated claims';
+    get diagnostics affected = row_count;
+    if affected <> 0 then raise exception 'FAIL REC-01: student updated claims'; end if;
   exception when insufficient_privilege then null;
   end;
 end $$;

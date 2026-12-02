@@ -6,6 +6,7 @@ import {
 	formatGradeForDisplay,
 	GRADE_INVALID_VALUE_MESSAGE,
 	resolveEvaluationGroupSnapshot,
+	savedGradeRecipients,
 	summarizeGradeProgress,
 	validateGradeInput,
 	type EvaluationParticipantsState,
@@ -13,6 +14,21 @@ import {
 } from "../../lib/teacher/grade-matrix";
 
 describe("grade matrix helpers", () => {
+	it("shows only recipients from the server record matching the displayed revision", () => {
+		const previous: GradeRecord = { evaluation_id: 1, grade: 12, revision: 1, participants: ["Anterior"] };
+		const saved: GradeRecord = { evaluation_id: 1, grade: 15, revision: 2, participants: ["No verificado"] };
+		expect(savedGradeRecipients(undefined, saved)).toBeNull();
+		expect(savedGradeRecipients(previous, saved)).toBeNull();
+		expect(savedGradeRecipients({ ...saved, evaluation_id: 2 }, saved)).toBeNull();
+		expect(savedGradeRecipients({ ...saved, grade: 14, participants: ["Obsoleto"] }, saved)).toBeNull();
+		expect(savedGradeRecipients({ ...saved, participants: ["Confirmado"] }, saved)).toEqual(["Confirmado"]);
+		expect(savedGradeRecipients({ ...saved, participants: null }, saved)).toBeNull();
+		expect(savedGradeRecipients({ ...saved, participants: [] }, saved)).toEqual([]);
+		expect(savedGradeRecipients({ ...previous, revision: 0 }, { ...previous, revision: 0 })).toBeNull();
+		const zero = { ...saved, grade: 0, participants: ["Cero"] };
+		expect(savedGradeRecipients(zero, zero)).toEqual(["Cero"]);
+	});
+
 	it("validates 0-20 grades with up to 2 decimals and rejects empty or out-of-range inputs", () => {
 		expect(validateGradeInput("0")).toEqual({ ok: true, value: 0 });
 		expect(validateGradeInput("0.00")).toEqual({ ok: true, value: 0 });

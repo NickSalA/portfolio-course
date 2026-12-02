@@ -120,9 +120,8 @@ begin
      or (select jsonb_agg(to_jsonb(x) order by x.id) from public.point_transactions x where x.id <> t) is distinct from other_before then
     raise exception 'void changed grades or other movements';
   end if;
-  if not public.register_point_transaction_in_context(a, c, p, 'a1000000-0000-4000-8000-000000000001', 2, 'replacement') then
-    raise exception 'correct context did not register points';
-  end if;
+  perform public.coordinate_point_attempt(a, c, p, 'prepare', 'a1000000-0000-4000-8000-000000000001', 2, 'replacement');
+  perform public.coordinate_point_attempt(a, c, p, 'confirm', 'a1000000-0000-4000-8000-000000000001', 2, 'replacement');
   if (select jsonb_agg(to_jsonb(g) order by g.id) from public.group_grades g) is distinct from grades_before then
     raise exception 'registration changed grades';
   end if;
@@ -217,7 +216,7 @@ begin
       current_setting('qa.course_public')::uuid, current_setting('qa.period_public')::uuid,
       gen_random_uuid(), 2, null);
     raise exception 'no-session registration succeeded';
-  exception when raise_exception then
+  exception when sqlstate '28000' then
     if sqlerrm <> 'not_authenticated' then raise; end if;
   end;
 end $$;
