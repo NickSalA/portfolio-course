@@ -69,7 +69,7 @@ export default async function PointsPage({
                         className="mt-6 rounded-xl border border-danger bg-surface px-4 py-3 text-sm text-danger"
                     >
                         {error === "uncertain"
-                            ? "No se pudo confirmar el resultado. Actualiza el historial: si era un registro, recupera el mismo comprobante; si era una anulación, comprueba si ya figura como anulado."
+                            ? "No se pudo confirmar el resultado. Actualiza el historial: si era un registro, abre los movimientos para recuperarlo; si era una anulación, comprueba si ya figura como anulado."
                             : "Operación rechazada. Comprueba el contexto, los datos y el historial antes de reintentar."}
                     </p>
                 )}

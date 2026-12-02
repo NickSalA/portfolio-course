@@ -2142,13 +2142,61 @@ test.describe("EVA-07: recuperación y concurrencia", () => {
         return () => ({ status, snapshot });
     }
 
+    test("puntos: registro normal con un botón y persistencia en el historial", async ({
+        browser,
+    }) => {
+        const { context, page } = await openAuthenticatedContext(
+            browser,
+            fixture.teacher,
+        );
+        const sql = `select count(*) || ':' || count(*) filter (where pa.recovery_required) || ':' || count(pt.id) from public.point_attempts pa join public.authorized_students s on s.id = pa.authorized_student_id left join public.point_transactions pt on pt.public_id = pa.id where s.course_id = ${fixture.courseId} and s.email = ${sqlLiteral(fixture.student1.email)} and pa.points = 5 and pa.reason = 'Colaboración';`;
+        try {
+            await page.goto(
+                `/teacher/points?period=${fixture.periodPublicId}&course=${fixture.coursePublicId}`,
+            );
+            const row = page
+                .locator("article")
+                .filter({ hasText: fixture.student1.email });
+            await row.getByRole("button", { name: "Ver movimientos" }).click();
+            const dialog = page.locator("dialog[open]");
+            await dialog.locator('input[name="points"]').fill("5");
+            await dialog
+                .locator('select[name="reason"]')
+                .selectOption("Colaboración");
+            await expect(dialog.getByLabel(/Comprobante privado/)).toHaveCount(
+                0,
+            );
+            await dialog
+                .getByRole("button", { name: "Registrar movimiento" })
+                .click();
+            await expect.poll(() => runPsql(sql)).toContain("1:0:1");
+            await expect(dialog).toContainText(
+                "El movimiento ya consta en el historial. No se volvió a registrar.",
+            );
+            await page.reload();
+            await row.getByRole("button", { name: "Ver movimientos" }).click();
+            await expect(page.locator("dialog[open]")).toContainText(
+                "Colaboración",
+            );
+            expect(runPsql(sql)).toContain("1:0:1");
+        } finally {
+            await context.close();
+        }
+    });
+
     test("puntos: confirmación no enviada y recuperación desde otro contexto", async ({
         browser,
     }) => {
+        const control = process.env.EVA07_FAULT_CONTROL;
+        test.skip(
+            !control,
+            "Requires the dedicated EVA-07 server fault harness",
+        );
         const first = await openAuthenticatedContext(browser, fixture.teacher);
         const second = await openAuthenticatedContext(browser, fixture.teacher);
+        const path = `/teacher/points?period=${fixture.periodPublicId}&course=${fixture.coursePublicId}`;
+        const sql = `select count(*) || ':' || count(*) filter (where pa.state = 'pending') || ':' || count(pt.id) from public.point_attempts pa join public.authorized_students s on s.id = pa.authorized_student_id left join public.point_transactions pt on pt.public_id = pa.id where s.course_id = ${fixture.courseId} and s.email = ${sqlLiteral(fixture.student1.email)} and pa.points = 5 and pa.reason = 'Colaboración';`;
         try {
-            const path = `/teacher/points?period=${fixture.periodPublicId}&course=${fixture.coursePublicId}`;
             await first.page.goto(path);
             const row = first.page
                 .locator("article")
@@ -2159,32 +2207,24 @@ test.describe("EVA-07: recuperación y concurrencia", () => {
             await dialog
                 .locator('select[name="reason"]')
                 .selectOption("Colaboración");
+            fs.rmSync(`${control}.observed`, { force: true });
+            fs.writeFileSync(
+                control!,
+                JSON.stringify({
+                    mode: "before",
+                    rpc: "coordinate_point_attempt",
+                    operation: "confirm",
+                }),
+            );
             await dialog
-                .getByRole("button", { name: "Preparar movimiento" })
+                .getByRole("button", { name: "Registrar movimiento" })
                 .click();
-            await expect(
-                dialog.getByLabel(
-                    "Comprobante privado (cópialo para otro dispositivo)",
-                ),
-            ).not.toHaveValue("");
-            const sql = `select count(*) || ':' || count(*) filter (where pa.state = 'pending') || ':' || count(pt.id) from public.point_attempts pa join public.authorized_students s on s.id = pa.authorized_student_id left join public.point_transactions pt on pt.public_id = pa.id where s.course_id = ${fixture.courseId} and s.email = ${sqlLiteral(fixture.student1.email)} and pa.points = 5 and pa.reason = 'Colaboración';`;
-            let blocked = false;
-            await first.page.route("**/*", async (route) => {
-                const request = route.request();
-                if (
-                    !blocked &&
-                    request.method() === "POST" &&
-                    request.headers()["next-action"] &&
-                    request.postData()?.includes("transaction_public_id")
-                ) {
-                    blocked = true;
-                    await route.abort("connectionreset");
-                } else await route.continue();
-            });
-            await dialog
-                .getByRole("button", { name: "Confirmar movimiento" })
-                .click();
-            await expect.poll(() => blocked).toBe(true);
+            await expect
+                .poll(() => fs.existsSync(`${control}.observed`))
+                .toBe(true);
+            await expect(dialog.getByRole("alert")).toContainText(
+                "No se pudo confirmar el resultado",
+            );
             expect(runPsql(sql)).toContain("1:1:0");
 
             await second.page.goto(path);
@@ -2202,23 +2242,26 @@ test.describe("EVA-07: recuperación y concurrencia", () => {
                 recovered.locator('select[name="reason"]'),
             ).toHaveValue("Colaboración");
             await expect(
-                recovered.getByLabel(
-                    "Comprobante privado (cópialo para otro dispositivo)",
-                ),
-            ).not.toHaveValue("");
+                recovered.getByLabel(/Comprobante privado/),
+            ).toHaveCount(0);
             await recovered
-                .getByRole("button", { name: "Confirmar movimiento" })
+                .getByRole("button", { name: "Continuar registro" })
                 .click();
+            await expect(recovered).toContainText(
+                "El movimiento ya consta en el historial. No se volvió a registrar.",
+            );
             await expect.poll(() => runPsql(sql)).toContain("1:0:1");
             await second.page.reload();
             await secondRow
                 .getByRole("button", { name: "Ver movimientos" })
                 .click();
             await expect(second.page.locator("dialog[open]")).toContainText(
-                "El movimiento ya consta en el historial. No se volvió a registrar.",
+                "Colaboración",
             );
             expect(runPsql(sql)).toContain("1:0:1");
         } finally {
+            fs.rmSync(control!, { force: true });
+            fs.rmSync(`${control}.observed`, { force: true });
             await first.context.close();
             await second.context.close();
         }
@@ -2442,7 +2485,7 @@ test.describe("EVA-07: recuperación y concurrencia", () => {
             }
         });
 
-        for (const operation of ["discover", "prepare"] as const) {
+        for (const operation of ["discover", "prepare", "confirm"] as const) {
             test(`puntos ${operation}: fallo servidor–Supabase ${mode} y recuperación sin duplicación`, async ({
                 browser,
             }) => {
@@ -2466,33 +2509,33 @@ test.describe("EVA-07: recuperación y concurrencia", () => {
                     const open = row.getByRole("button", {
                         name: "Ver movimientos",
                     });
+                    await open.click();
+                    const initial = page.locator("dialog[open]");
+                    await initial.locator('input[name="points"]').fill("5");
+                    await initial
+                        .locator('select[name="reason"]')
+                        .selectOption("Colaboración");
                     if (operation === "discover") {
-                        await open.click();
-                        const dialog = page.locator("dialog[open]");
-                        await dialog.locator('input[name="points"]').fill("5");
-                        await dialog
-                            .locator('select[name="reason"]')
-                            .selectOption("Colaboración");
-                        await dialog
+                        fs.writeFileSync(
+                            control!,
+                            JSON.stringify({
+                                mode: "before",
+                                rpc: "coordinate_point_attempt",
+                                operation: "confirm",
+                            }),
+                        );
+                        await initial
                             .getByRole("button", {
-                                name: "Preparar movimiento",
+                                name: "Registrar movimiento",
                             })
                             .click();
-                        await expect(
-                            dialog.getByLabel(
-                                "Comprobante privado (cópialo para otro dispositivo)",
-                            ),
-                        ).not.toHaveValue("");
-                        await dialog
-                            .getByRole("button", { name: "Cerrar" })
+                        await expect(initial.getByRole("alert")).toContainText(
+                            "No se pudo confirmar el resultado",
+                        );
+                        expect(runPsql(sql)).toContain("1:1:0");
+                        await initial
+                            .getByRole("button", { name: "Cerrar movimientos" })
                             .click();
-                    } else {
-                        await open.click();
-                        const dialog = page.locator("dialog[open]");
-                        await dialog.locator('input[name="points"]').fill("5");
-                        await dialog
-                            .locator('select[name="reason"]')
-                            .selectOption("Colaboración");
                     }
                     fs.rmSync(`${control}.observed`, { force: true });
                     fs.writeFileSync(
@@ -2508,7 +2551,7 @@ test.describe("EVA-07: recuperación y concurrencia", () => {
                         await page
                             .locator("dialog[open]")
                             .getByRole("button", {
-                                name: "Preparar movimiento",
+                                name: "Registrar movimiento",
                             })
                             .click();
                     await expect
@@ -2522,50 +2565,62 @@ test.describe("EVA-07: recuperación y concurrencia", () => {
                         rpc: "coordinate_point_attempt",
                     });
                     if (mode === "after") expect(observed.status).toBe(200);
-                    const dialog = page.locator("dialog[open]");
+                    let dialog = page.locator("dialog[open]");
                     await expect(dialog.getByRole("alert")).toContainText(
                         operation === "discover"
                             ? "No se pudo consultar o recuperar el intento pendiente"
-                            : "No se pudo comprobar la preparación; no se confirmaron puntos",
+                            : operation === "prepare"
+                              ? "No se pudo comprobar la preparación; no se confirmaron puntos"
+                              : "No se pudo confirmar el resultado",
                     );
-                    expect(runPsql(sql)).toContain(
-                        operation === "discover" || mode === "after"
-                            ? "1:1:0"
-                            : "0:0:0",
-                    );
+                    const expected =
+                        operation === "prepare" && mode === "before"
+                            ? "0:0:0"
+                            : operation === "confirm" && mode === "after"
+                              ? "1:0:1"
+                              : "1:1:0";
+                    expect(runPsql(sql)).toContain(expected);
                     await dialog
-                        .getByRole("button", { name: "Cerrar" })
+                        .getByRole("button", { name: "Cerrar movimientos" })
                         .click();
                     await open.click();
-                    const recovered = page.locator("dialog[open]");
-                    if (operation === "prepare" && mode === "before") {
-                        await recovered
-                            .locator('input[name="points"]')
-                            .fill("5");
-                        await recovered
-                            .locator('select[name="reason"]')
-                            .selectOption("Colaboración");
-                        await recovered
+                    dialog = page.locator("dialog[open]");
+                    await expect(
+                        dialog.getByLabel(/Comprobante privado/),
+                    ).toHaveCount(0);
+                    if (expected === "1:0:1") {
+                        await expect(dialog).toContainText(
+                            "El movimiento ya consta en el historial. No se volvió a registrar.",
+                        );
+                    } else {
+                        if (expected === "0:0:0") {
+                            await dialog
+                                .locator('input[name="points"]')
+                                .fill("5");
+                            await dialog
+                                .locator('select[name="reason"]')
+                                .selectOption("Colaboración");
+                        } else {
+                            await expect(
+                                dialog.locator('input[name="points"]'),
+                            ).toHaveValue("5");
+                            await expect(
+                                dialog.locator('select[name="reason"]'),
+                            ).toHaveValue("Colaboración");
+                        }
+                        await dialog
                             .getByRole("button", {
-                                name: "Preparar movimiento",
+                                name:
+                                    expected === "0:0:0"
+                                        ? "Registrar movimiento"
+                                        : "Continuar registro",
                             })
                             .click();
+                        await expect(dialog).toContainText(
+                            "El movimiento ya consta en el historial. No se volvió a registrar.",
+                        );
                     }
-                    await expect(
-                        recovered.getByLabel(
-                            "Comprobante privado (cópialo para otro dispositivo)",
-                        ),
-                    ).not.toHaveValue("");
-                    await recovered
-                        .getByRole("button", { name: "Confirmar movimiento" })
-                        .click();
-                    await expect(recovered).toContainText(
-                        "Movimiento confirmado",
-                    );
-                    await recovered
-                        .getByRole("button", { name: "Reconocer resultado" })
-                        .click();
-                    expect(runPsql(sql)).toContain("1:0:1");
+                    await expect.poll(() => runPsql(sql)).toContain("1:0:1");
                 } finally {
                     fs.rmSync(control!, { force: true });
                     fs.rmSync(`${control}.observed`, { force: true });
@@ -2573,109 +2628,6 @@ test.describe("EVA-07: recuperación y concurrencia", () => {
                 }
             });
         }
-
-        test(`puntos: fallo servidor–Supabase ${mode}, aviso inmediato y recuperación sin duplicación`, async ({
-            browser,
-        }) => {
-            const control = process.env.EVA07_FAULT_CONTROL;
-            test.skip(
-                !control,
-                "Requires the dedicated EVA-07 server fault harness",
-            );
-            const { context, page } = await openAuthenticatedContext(
-                browser,
-                fixture.teacher,
-            );
-            const sql = `select count(*) || ':' || count(*) filter (where pa.state = 'pending') || ':' || count(pt.id) from public.point_attempts pa join public.authorized_students s on s.id = pa.authorized_student_id left join public.point_transactions pt on pt.public_id = pa.id where s.course_id = ${fixture.courseId} and s.email = ${sqlLiteral(fixture.student1.email)} and pa.points = 5 and pa.reason = 'Colaboración';`;
-            try {
-                await page.goto(
-                    `/teacher/points?period=${fixture.periodPublicId}&course=${fixture.coursePublicId}`,
-                );
-                const row = page
-                    .locator("article")
-                    .filter({ hasText: fixture.student1.email });
-                await row
-                    .getByRole("button", { name: "Ver movimientos" })
-                    .click();
-                let dialog = page.locator("dialog[open]");
-                await dialog.locator('input[name="points"]').fill("5");
-                await dialog
-                    .locator('select[name="reason"]')
-                    .selectOption("Colaboración");
-                await dialog
-                    .getByRole("button", { name: "Preparar movimiento" })
-                    .click();
-                const receipt = dialog.getByLabel(
-                    "Comprobante privado (cópialo para otro dispositivo)",
-                );
-                await expect(receipt).not.toHaveValue("");
-                const originalReceipt = await receipt.inputValue();
-                expect(runPsql(sql)).toContain("1:1:0");
-                fs.rmSync(`${control}.observed`, { force: true });
-                fs.writeFileSync(
-                    control!,
-                    JSON.stringify({ mode, rpc: "coordinate_point_attempt" }),
-                );
-                await dialog
-                    .getByRole("button", { name: "Confirmar movimiento" })
-                    .click();
-                await expect
-                    .poll(() => fs.existsSync(`${control}.observed`))
-                    .toBe(true);
-                const observed = JSON.parse(
-                    fs.readFileSync(`${control}.observed`, "utf8"),
-                );
-                expect(observed).toMatchObject({
-                    mode,
-                    rpc: "coordinate_point_attempt",
-                });
-                if (mode === "after") expect(observed.status).toBe(200);
-                await expect(dialog.getByRole("alert")).toContainText(
-                    "No se pudo confirmar el resultado. Conserva el comprobante y consulta el historial antes de reintentar el mismo intento.",
-                );
-                await expect(receipt).toHaveValue(originalReceipt);
-                expect(runPsql(sql)).toContain(
-                    mode === "before" ? "1:1:0" : "1:0:1",
-                );
-                await page.reload();
-                await row
-                    .getByRole("button", { name: "Ver movimientos" })
-                    .click();
-                dialog = page.locator("dialog[open]");
-                if (mode === "before") {
-                    await expect(
-                        dialog.getByLabel(
-                            "Comprobante privado (cópialo para otro dispositivo)",
-                        ),
-                    ).toHaveValue(originalReceipt);
-                    await dialog
-                        .getByRole("button", { name: "Confirmar movimiento" })
-                        .click();
-                    await expect(dialog).toContainText("Movimiento confirmado");
-                    await dialog
-                        .getByRole("button", { name: "Reconocer resultado" })
-                        .click();
-                } else {
-                    await expect(dialog).toContainText("Movimiento confirmado");
-                    await dialog
-                        .getByRole("button", { name: "Reconocer resultado" })
-                        .click();
-                }
-                await expect.poll(() => runPsql(sql)).toContain("1:0:1");
-                await page.reload();
-                await row
-                    .getByRole("button", { name: "Ver movimientos" })
-                    .click();
-                await expect(page.locator("dialog[open]")).toContainText(
-                    "Colaboración",
-                );
-                expect(runPsql(sql)).toContain("1:0:1");
-            } finally {
-                fs.rmSync(control!, { force: true });
-                fs.rmSync(`${control}.observed`, { force: true });
-                await context.close();
-            }
-        });
 
         test(`nota 0060: fallo servidor–Supabase ${mode} y recuperación en otra sesión`, async ({
             browser,
@@ -2819,6 +2771,11 @@ test.describe("EVA-07: recuperación y concurrencia", () => {
         test(`puntos: recuperación en dos contextos de resultado ${voided ? "anulado" : "confirmado"}`, async ({
             browser,
         }) => {
+            const control = process.env.EVA07_FAULT_CONTROL;
+            test.skip(
+                !control,
+                "Requires the dedicated EVA-07 server fault harness",
+            );
             const first = await openAuthenticatedContext(
                 browser,
                 fixture.teacher,
@@ -2842,39 +2799,56 @@ test.describe("EVA-07: recuperación y concurrencia", () => {
                 await dialog
                     .locator('select[name="reason"]')
                     .selectOption("Actividad");
-                await dialog
-                    .getByRole("button", { name: "Preparar movimiento" })
-                    .click();
-                await expect(
-                    dialog.getByLabel(
-                        "Comprobante privado (cópialo para otro dispositivo)",
-                    ),
-                ).not.toHaveValue("");
-                const capture = await loseCommittedResponse(
-                    first.page,
-                    sql,
-                    "transaction_public_id",
+                fs.rmSync(`${control}.observed`, { force: true });
+                fs.writeFileSync(
+                    control!,
+                    JSON.stringify({
+                        mode: "after",
+                        rpc: "coordinate_point_attempt",
+                        operation: "confirm",
+                    }),
                 );
                 await dialog
-                    .getByRole("button", { name: "Confirmar movimiento" })
+                    .getByRole("button", { name: "Registrar movimiento" })
                     .click();
-                await expect.poll(() => capture().status).toBe(200);
-                expect(capture().snapshot).toContain("1:1:1:0");
-
-                await second.page.goto(path);
-                const row = second.page
-                    .locator("article")
-                    .filter({ hasText: fixture.student1.email });
-                await row
-                    .getByRole("button", { name: "Ver movimientos" })
-                    .click();
-                const recovered = second.page.locator("dialog[open]");
-                await expect(recovered).toContainText("Movimiento confirmado");
+                await expect
+                    .poll(() => fs.existsSync(`${control}.observed`))
+                    .toBe(true);
+                expect(
+                    JSON.parse(fs.readFileSync(`${control}.observed`, "utf8"))
+                        .status,
+                ).toBe(200);
+                await expect(dialog.getByRole("alert")).toContainText(
+                    "No se pudo confirmar el resultado",
+                );
+                expect(runPsql(sql)).toContain("1:1:1:0");
                 if (voided) {
+                    await first.page.reload();
+                    // Void from a separate page before opening the recovery dialog.
+                    await second.page.goto(path);
+                    const row = second.page
+                        .locator("article")
+                        .filter({ hasText: fixture.student1.email });
+                    // Prevent automatic acknowledgement while opening the history.
+                    fs.writeFileSync(
+                        control!,
+                        JSON.stringify({
+                            mode: "before",
+                            rpc: "coordinate_point_attempt",
+                            operation: "acknowledge",
+                        }),
+                    );
+                    await row
+                        .getByRole("button", { name: "Ver movimientos" })
+                        .click();
+                    const history = second.page.locator("dialog[open]");
+                    await expect(history.getByRole("alert")).toContainText(
+                        "No se pudo consultar o recuperar",
+                    );
                     second.page.once("dialog", (prompt) =>
                         prompt.accept("Corrección QA"),
                     );
-                    await recovered
+                    await history
                         .locator("div.flex.items-start.justify-between")
                         .filter({ hasText: "Actividad" })
                         .filter({ hasText: "+4" })
@@ -2884,48 +2858,47 @@ test.describe("EVA-07: recuperación y concurrencia", () => {
                         .click();
                     await expect.poll(() => runPsql(sql)).toContain("1:1:1:1");
                     await second.page.reload();
-                    await row
-                        .getByRole("button", { name: "Ver movimientos" })
-                        .click();
-                    await expect(recovered).toContainText(
-                        "Movimiento confirmado y posteriormente anulado",
-                    );
-                }
-                await expect(
-                    recovered.getByRole("button", {
-                        name: "Preparar movimiento",
-                    }),
-                ).toBeDisabled();
-                await recovered
-                    .getByRole("button", { name: "Reconocer resultado" })
-                    .click();
-                await expect
-                    .poll(() => runPsql(sql))
-                    .toContain(voided ? "1:0:1:1" : "1:0:1:0");
-                await second.page.reload();
+                } else await second.page.goto(path);
+                const row = second.page
+                    .locator("article")
+                    .filter({ hasText: fixture.student1.email });
                 await row
                     .getByRole("button", { name: "Ver movimientos" })
                     .click();
+                const recovered = second.page.locator("dialog[open]");
+                await expect(recovered).toContainText(
+                    voided
+                        ? "El movimiento consta como anulado. No se volvió a registrar."
+                        : "El movimiento ya consta en el historial. No se volvió a registrar.",
+                );
+                await expect(
+                    recovered.getByLabel(/Comprobante privado/),
+                ).toHaveCount(0);
                 await expect(
                     recovered.getByRole("button", {
-                        name: "Preparar movimiento",
+                        name: "Registrar movimiento",
                     }),
                 ).toBeEnabled();
-                expect(runPsql(sql)).toContain(voided ? "1:0:1:1" : "1:0:1:0");
+                await expect
+                    .poll(() => runPsql(sql))
+                    .toContain(voided ? "1:0:1:1" : "1:0:1:0");
             } finally {
+                fs.rmSync(control!, { force: true });
+                fs.rmSync(`${control}.observed`, { force: true });
                 await first.context.close();
                 await second.context.close();
             }
         });
     }
 
-    test("puntos: pérdida post-commit y comprobante tras recargar sin movimiento duplicado", async ({
+    test("puntos: pérdida post-commit y recuperación tras recargar sin movimiento duplicado", async ({
         browser,
     }) => {
         const { context, page } = await openAuthenticatedContext(
             browser,
             fixture.teacher,
         );
+        const sql = `select count(*) || ':' || count(*) filter (where pa.state = 'confirmed') from public.point_attempts pa join public.authorized_students s on s.id = pa.authorized_student_id join public.point_transactions pt on pt.public_id = pa.id where s.course_id = ${fixture.courseId} and s.email = ${sqlLiteral(fixture.student1.email)} and pt.points = 4 and pt.reason = 'Actividad';`;
         try {
             await page.goto(
                 `/teacher/points?period=${fixture.periodPublicId}&course=${fixture.coursePublicId}`,
@@ -2934,39 +2907,30 @@ test.describe("EVA-07: recuperación y concurrencia", () => {
                 .locator("article")
                 .filter({ hasText: fixture.student1.email });
             await row.getByRole("button", { name: "Ver movimientos" }).click();
-            let dialog = page.locator("dialog[open]");
+            const dialog = page.locator("dialog[open]");
             await dialog.locator('input[name="points"]').fill("4");
             await dialog
                 .locator('select[name="reason"]')
                 .selectOption("Actividad");
-            await dialog
-                .getByRole("button", { name: "Preparar movimiento" })
-                .click();
-            await expect(
-                dialog.getByLabel(
-                    "Comprobante privado (cópialo para otro dispositivo)",
-                ),
-            ).not.toHaveValue("");
-            const sql = `select count(*) || ':' || count(*) filter (where pa.state = 'confirmed') from public.point_attempts pa join public.authorized_students s on s.id = pa.authorized_student_id join public.point_transactions pt on pt.public_id = pa.id where s.course_id = ${fixture.courseId} and s.email = ${sqlLiteral(fixture.student1.email)} and pt.points = 4 and pt.reason = 'Actividad';`;
             const capture = await loseCommittedResponse(
                 page,
                 sql,
                 "transaction_public_id",
             );
             await dialog
-                .getByRole("button", { name: "Confirmar movimiento" })
+                .getByRole("button", { name: "Registrar movimiento" })
                 .click();
             await expect.poll(() => capture().status).toBe(200);
             expect(capture().snapshot).toContain("1:1");
             await page.reload();
             await row.getByRole("button", { name: "Ver movimientos" }).click();
-            dialog = page.locator("dialog[open]");
-            await expect(dialog).toContainText("Movimiento confirmado");
-            await expect(dialog).toContainText("Actividad");
-            await dialog
-                .getByRole("button", { name: "Reconocer resultado" })
-                .click();
-            await expect.poll(() => runPsql(sql)).toContain("1:1");
+            await expect(page.locator("dialog[open]")).toContainText(
+                "El movimiento ya consta en el historial. No se volvió a registrar.",
+            );
+            await expect(page.locator("dialog[open]")).toContainText(
+                "Actividad",
+            );
+            expect(runPsql(sql)).toContain("1:1");
         } finally {
             await context.close();
         }
