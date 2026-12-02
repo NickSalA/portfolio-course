@@ -153,7 +153,7 @@ export function PointTransactionDialog({
             }
         } catch {
             setMessage(
-                "No se pudo acceder al intento pendiente. Habilita el almacenamiento de sesión para registrar puntos con seguridad.",
+                "No se pudo consultar o recuperar el intento pendiente. Comprueba la conexión y el almacenamiento del navegador; cierra y vuelve a abrir el diálogo antes de registrar puntos.",
             );
         }
         dialogRef.current?.showModal();
@@ -278,7 +278,7 @@ export function PointTransactionDialog({
                             setMessage(
                                 confirming
                                     ? "Se perdió la respuesta de confirmación. No se sabe si se registraron los puntos; conserva el comprobante y consulta el historial antes de reintentar el mismo intento."
-                                    : "No se pudo preparar el intento; no se enviaron los puntos. Comprueba la conexión y vuelve a intentarlo.",
+                                    : "No se pudo comprobar la preparación; no se confirmaron puntos. Comprueba la conexión, cierra y vuelve a abrir el diálogo para recuperar cualquier intento pendiente antes de continuar.",
                             );
                         } finally {
                             submittingRef.current = false;
