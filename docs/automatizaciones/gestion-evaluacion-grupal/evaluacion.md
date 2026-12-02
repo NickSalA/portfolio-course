@@ -7,10 +7,7 @@ Este documento registra evidencia ejecutada para la Parte II. Una capacidad pres
 
 ## Referencias
 
-- Especificación: [`../../../specs/001-manage-group-evaluation/spec.md`](../../../specs/001-manage-group-evaluation/spec.md)
-- Plan: [`../../../specs/001-manage-group-evaluation/plan.md`](../../../specs/001-manage-group-evaluation/plan.md)
-- Tareas: [`../../../specs/001-manage-group-evaluation/tasks.md`](../../../specs/001-manage-group-evaluation/tasks.md)
-- Guía de validación: [`../../../specs/001-manage-group-evaluation/quickstart.md`](../../../specs/001-manage-group-evaluation/quickstart.md)
+- Planificación histórica, conservada en el commit `fdb666f97afbc8722fd5da8687f9ab5fe90996e0`: [especificación](https://github.com/NickSalA/portfolio-course/blob/fdb666f97afbc8722fd5da8687f9ab5fe90996e0/specs/001-manage-group-evaluation/spec.md), [plan](https://github.com/NickSalA/portfolio-course/blob/fdb666f97afbc8722fd5da8687f9ab5fe90996e0/specs/001-manage-group-evaluation/plan.md), [tareas](https://github.com/NickSalA/portfolio-course/blob/fdb666f97afbc8722fd5da8687f9ab5fe90996e0/specs/001-manage-group-evaluation/tasks.md) y [guía de validación](https://github.com/NickSalA/portfolio-course/blob/fdb666f97afbc8722fd5da8687f9ab5fe90996e0/specs/001-manage-group-evaluation/quickstart.md). Estos archivos no están en el árbol actual ni sustituyen el caso vigente.
 - EXP-01 #38: [especificación](../../../specs/001-export-decisions/spec.md), [plan](../../../specs/001-export-decisions/plan.md), [tareas](../../../specs/001-export-decisions/tasks.md) y [guía](../../../specs/001-export-decisions/quickstart.md).
 
 ## BASE-04 #13 · Periodos y cursos docentes
@@ -182,7 +179,7 @@ Otros esperados: +3 activo y −1 anulado dan saldo 3, conservando ambos registr
 
 **Comprobaciones de esta revisión:** el agente contrastó código, migraciones, backlog y ejemplos; un cálculo con `Decimal` imprimió los cinco resultados de la tabla y el empate esperado, pero el proceso terminó con código 2 por `Cannot set tty process group`, por lo que no se presenta como suite aprobada. No se ejecutaron descarga, interfaz, aplicación del cálculo o recorrido visual. Para aceptación de implementación siguen #39, #40, #41 y GRP-06 #23; la restricción y pruebas de notas corresponden a EVA-01 #24. El inventario BASE-01 se mantiene histórico, sin editarlo como evidencia nueva.
 
-**Comprobaciones documentales adicionales:** `git diff --check` devolvió código interno 0 (el lanzador emitió después el error de TTY). Un chequeo local de rutas Markdown en este archivo, el caso y el backlog encontró cuatro enlaces históricos rotos a `specs/001-manage-group-evaluation/` (spec, plan, tareas y guía); los enlaces de EXP-01 existen. Queda pendiente recuperar o corregir esas referencias históricas, a cargo de DOC-01 #47; no se alteró ni inventó la documentación histórica.
+**Comprobaciones documentales adicionales:** `git diff --check` devolvió código interno 0 (el lanzador emitió después el error de TTY). Un chequeo local de rutas Markdown en este archivo, el caso y el backlog encontró cuatro enlaces históricos rotos a `specs/001-manage-group-evaluation/` (spec, plan, tareas y guía); los enlaces de EXP-01 existen. DOC-01 #47 localizó los cuatro archivos en el historial Git y actualizó las referencias de la sección inicial a ese commit; no se alteró ni inventó la documentación histórica.
 
 ## Vocabulario de estado
 

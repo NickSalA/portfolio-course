@@ -16,6 +16,8 @@
 
 **Documentación:** caso, estado actual y registro de evaluación; calendario si cambia el plan.
 
+**Seguimiento local DOC-01:** se preparó la [consolidación de M1 para el informe](../03-calidad-y-operacion/consolidacion-m1-doc-01.md), con antecedentes, pruebas previamente registradas, límites y acciones posteriores. Se localizaron en Git y corrigieron las cuatro referencias históricas ausentes del registro de evaluación. No se ejecutó una demostración nueva ni se verificó que se hayan reunido los aportes de los cinco; tampoco consta revisión de R5. Por ello las casillas y la aceptación permanecen pendientes. Las verificaciones funcionales restantes conservan sus issues de seguimiento indicadas en la consolidación; no se cambiaron sus estados. Este seguimiento es local: no se actualizó ni verificó GitHub.
+
 ### DOC-02 · Consolidar documentación y revisión de M2
 
 **Rol:** R2 · **Revisor:** R1 · **Milestone:** M2 · **Prioridad:** Alta · **Estado:** Backlog · **Bloqueado por:** DOC-01, EVA-06
