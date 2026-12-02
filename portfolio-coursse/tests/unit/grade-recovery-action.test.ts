@@ -122,6 +122,44 @@ describe("grade recovery action", () => {
             "error",
         );
     });
+    it("acknowledges only after a valid server confirmation", async () => {
+        const confirmed = {
+            ...receipt,
+            state: "confirmed",
+            result_revision: 2,
+        };
+        rpc.mockResolvedValueOnce({ data: confirmed, error: null });
+        rpc.mockResolvedValueOnce({
+            data: { ...confirmed, acknowledged: true },
+            error: null,
+        });
+        expect(await coordinateGradeAction(form("confirm"))).toMatchObject({
+            recovery: { state: "confirmed", acknowledged: true },
+        });
+        expect(rpc).toHaveBeenNthCalledWith(
+            2,
+            "coordinate_grade_attempt",
+            expect.objectContaining({
+                operation: "acknowledge",
+                attempt_id: receipt.id,
+                attempt_grade: 15,
+                attempt_revision: 1,
+            }),
+        );
+    });
+    it("preserves an error when automatic acknowledgement fails", async () => {
+        rpc.mockResolvedValueOnce({
+            data: { ...receipt, state: "confirmed", result_revision: 2 },
+            error: null,
+        });
+        rpc.mockResolvedValueOnce({
+            data: null,
+            error: { message: "network error" },
+        });
+        expect(await coordinateGradeAction(form("confirm"))).toHaveProperty(
+            "error",
+        );
+    });
     it("rejects invalid payload before contacting the server", async () => {
         const f = form("confirm");
         f.set("grade", "100");

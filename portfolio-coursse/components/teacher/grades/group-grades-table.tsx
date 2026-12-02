@@ -196,6 +196,44 @@ export function GroupGradesTable({
                                 return result.recovery;
                             },
                         );
+                    for (const [key, receipt] of Object.entries(
+                        serverRecoveries,
+                    )) {
+                        if (
+                            receipt.state !== "confirmed" ||
+                            !receipt.canManage ||
+                            failed[key]
+                        )
+                            continue;
+                        try {
+                            const result = await coordinateGradeAction(
+                                attemptForm(
+                                    courseId,
+                                    key,
+                                    "prepare",
+                                    receipt.attempt,
+                                ),
+                            );
+                            if (
+                                result.error ||
+                                !result.recovery ||
+                                result.recovery.state !== "confirmed" ||
+                                !result.recovery.acknowledged
+                            )
+                                throw new Error(result.error);
+                            delete serverRecoveries[key];
+                            if (
+                                !recovered[key] ||
+                                recovered[key].operationId ===
+                                    receipt.attempt.operationId
+                            ) {
+                                clearPending(key, receipt.attempt);
+                            }
+                            startTransition(() => router.refresh());
+                        } catch {
+                            failed[key] = true;
+                        }
+                    }
                     setReconciliationIssues(failed);
                     for (const [key, receipt] of Object.entries(
                         serverRecoveries,
@@ -224,7 +262,7 @@ export function GroupGradesTable({
                                     ? `No se pudo conciliar el comprobante ${recovered[key].operationId}. Se conserva sin cambios. Reintenta la comprobación; si persiste, revisa el historial y contacta a soporte antes de descartarlo.`
                                     : serverRecoveries[key]?.state ===
                                         "confirmed"
-                                      ? `Nota ${serverRecoveries[key].attempt.value} confirmada (revisión ${serverRecoveries[key].resultRevision}). ${serverRecoveries[key].acknowledged ? "Ya fue reconocida; cierra el comprobante para continuar." : "Reconócela para continuar."}`
+                                      ? "No se pudo completar la recuperación de la nota confirmada. Reintenta."
                                       : serverRecoveries[key]?.canConfirm ===
                                           false
                                         ? "El intento pertenece al docente anterior. Puedes abandonarlo, pero no confirmarlo en su nombre."
@@ -244,6 +282,8 @@ export function GroupGradesTable({
                 "No se pueden recuperar los intentos de notas de esta sesión. No se enviarán guardados; revisa el almacenamiento del navegador.",
             );
         }
+        // Initialization deliberately runs once for this mounted course table.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [userId, periodId, courseId, groups, evaluations]);
 
     function contextFor(key: string) {
@@ -355,7 +395,7 @@ export function GroupGradesTable({
             [key]: !recovery.canManage
                 ? "Este intento pertenece a otro docente. Es necesario restablecer su acceso o resolverlo por una vía administrativa autorizada."
                 : recovery.state === "confirmed"
-                  ? `Nota ${recovery.attempt.value} confirmada (revisión ${recovery.resultRevision}). ${recovery.acknowledged ? "Ya fue reconocida; cierra el comprobante para continuar." : "Reconócela para continuar."}`
+                  ? "No se pudo completar la recuperación de la nota confirmada. Reintenta."
                   : !recovery.canConfirm
                     ? "El intento pertenece al docente anterior. Puedes abandonarlo, pero no confirmarlo en su nombre."
                     : "Hay un intento pendiente. Confirma o abandona antes de editar.",
@@ -600,7 +640,7 @@ export function GroupGradesTable({
                 showRecovery(key, recovery);
             }
             setAnnouncement(
-                `Nota ${grade} confirmada para ${group.name} en ${evaluation.name}, revisión ${savedRevision}. Reconoce el resultado para continuar.`,
+                `Nota ${grade} confirmada para ${group.name} en ${evaluation.name}, revisión ${savedRevision}.`,
             );
             startTransition(() => router.refresh());
             return { ok: true, grade, revision: savedRevision };
@@ -1099,12 +1139,7 @@ export function GroupGradesTable({
                                     ev.performed_at,
                                 );
                                 const evProg = progress.byEvaluation[ev.id];
-                                const evHasUnknown = Boolean(
-                                    participantsByEvaluation[ev.id]?.rows.some(
-                                        (row) =>
-                                            row.membership_state === "unknown",
-                                    ),
-                                );
+
                                 return (
                                     <th
                                         key={ev.id}
@@ -1137,11 +1172,6 @@ export function GroupGradesTable({
                                                 </span>
                                             )}
                                         </div>
-                                        {evHasUnknown && (
-                                            <p className="mt-1.5 text-[11px] font-medium text-danger">
-                                                Padrón con casos desconocidos
-                                            </p>
-                                        )}
                                     </th>
                                 );
                             })}
@@ -1369,9 +1399,7 @@ export function GroupGradesTable({
                                                         id={badgeId}
                                                         className={`inline-flex items-center rounded-full border px-2.5 py-1 text-[11px] font-medium ${
                                                             cellState.kind ===
-                                                                "legacy" ||
-                                                            cellState.kind ===
-                                                                "unknown-history"
+                                                            "legacy"
                                                                 ? "border-danger/30 bg-danger-soft/70 text-danger"
                                                                 : cellState.kind ===
                                                                         "saved" ||
@@ -1381,7 +1409,10 @@ export function GroupGradesTable({
                                                                   : "border-border bg-surface-muted/60 text-muted"
                                                         }`}
                                                     >
-                                                        {cellState.label}
+                                                        {cellState.kind ===
+                                                        "unknown-history"
+                                                            ? "Pendiente"
+                                                            : cellState.label}
                                                     </span>
                                                 </div>
 
@@ -1495,12 +1526,7 @@ export function GroupGradesTable({
                                                                         ]
                                                                             ?.state ===
                                                                         "confirmed"
-                                                                      ? recoveries[
-                                                                            key
-                                                                        ]
-                                                                            .acknowledged
-                                                                          ? "Cerrar comprobante"
-                                                                          : "Reconocer confirmación"
+                                                                      ? "Reintentar recuperación"
                                                                       : pendingKeys[
                                                                               key
                                                                           ]
@@ -1610,35 +1636,15 @@ export function GroupGradesTable({
                                                                 : "Sin destinatarios registrados."}
                                                         </p>
                                                     </details>
-                                                ) : (
-                                                    ev.performed_at &&
-                                                    !legacy && (
-                                                        <details className="text-xs text-muted">
-                                                            <summary className="min-h-7 cursor-pointer rounded py-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent">
-                                                                Destinatarios
-                                                                previstos (
-                                                                {
-                                                                    snapshot
-                                                                        .names
-                                                                        .length
-                                                                }
-                                                                )
-                                                            </summary>
-                                                            <p className="mt-1 leading-relaxed">
-                                                                {snapshot.error
-                                                                    ? "No se pudo consultar la participación histórica."
-                                                                    : snapshot
-                                                                            .names
-                                                                            .length >
-                                                                        0
-                                                                      ? snapshot.names.join(
-                                                                            ", ",
-                                                                        )
-                                                                      : "Sin integrantes registrados en esa fecha."}
-                                                            </p>
-                                                        </details>
-                                                    )
-                                                )}
+                                                ) : snapshot.error ? (
+                                                    <p
+                                                        role="alert"
+                                                        className="text-xs text-danger"
+                                                    >
+                                                        No se pudo consultar la
+                                                        participación histórica.
+                                                    </p>
+                                                ) : null}
                                             </div>
                                         </td>
                                     );

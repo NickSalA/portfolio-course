@@ -348,7 +348,39 @@ export async function coordinateGradeAction(formData: FormData) {
 
     if (data === null && operation === "discover") return { recovery: null };
     try {
-        const recovery = parseGradeRecovery(data);
+        let recovery = parseGradeRecovery(data);
+        if (
+            recovery.state === "confirmed" &&
+            !recovery.acknowledged &&
+            recovery.canManage
+        ) {
+            const acknowledged = await supabase.rpc(
+                "coordinate_grade_attempt",
+                {
+                    target_course_id: courseId,
+                    target_group_id: groupId,
+                    target_evaluation_id: evaluationId,
+                    operation: "acknowledge",
+                    attempt_id: recovery.attempt.operationId,
+                    attempt_grade: Number(recovery.attempt.value),
+                    attempt_revision: recovery.attempt.revision,
+                    attempt_reason: recovery.attempt.reason || null,
+                },
+            );
+            if (acknowledged.error)
+                return {
+                    error: "La nota se confirmó, pero no se pudo completar su recuperación. Reintenta.",
+                    conflict: false,
+                };
+            const receipt = parseGradeRecovery(acknowledged.data);
+            if (
+                receipt.state !== "confirmed" ||
+                !receipt.acknowledged ||
+                receipt.attempt.operationId !== recovery.attempt.operationId
+            )
+                throw new Error("Invalid acknowledgement");
+            recovery = receipt;
+        }
         if (recovery.state === "confirmed") revalidatePath("/teacher/grades");
         return { recovery };
     } catch {
