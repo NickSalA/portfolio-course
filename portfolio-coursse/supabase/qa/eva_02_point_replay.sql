@@ -17,10 +17,12 @@ select public.coordinate_point_attempt(current_setting('qa.auth_s1_id')::bigint,
   'prepare','a2000000-0000-4000-8000-000000000001',2,'test');
 savepoint before_registration;
 do $$
+declare result jsonb;
 begin
-  if public.coordinate_point_attempt(current_setting('qa.auth_s1_id')::bigint,
+  result := public.coordinate_point_attempt(current_setting('qa.auth_s1_id')::bigint,
     current_setting('qa.course_public')::uuid, current_setting('qa.period_public')::uuid,
-    'confirm','a2000000-0000-4000-8000-000000000001',2,'test')->>'state' <> 'confirmed'
+    'confirm','a2000000-0000-4000-8000-000000000001',2,'test');
+  if result->>'state' <> 'confirmed'
     or not exists(select 1 from public.point_transactions where public_id = 'a2000000-0000-4000-8000-000000000001') then
     raise exception 'confirmation did not insert before rollback';
   end if;

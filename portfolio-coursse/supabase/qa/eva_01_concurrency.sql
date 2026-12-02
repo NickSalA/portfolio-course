@@ -63,10 +63,10 @@ select * from extensions.dblink_get_result('b', false) as t(confirmed timestampt
 
 select extensions.dblink_exec('a', 'begin');
 select * from extensions.dblink('a', (
-  select format('select revision from public.save_group_grade(%s,%s,%s,13.25,1,%L)', course_id, evaluation_id, group_id, 'First correction') from qa_grade_race
+  select format('select revision from public.save_group_grade(%s,%s,%s,13.25,1,%L,%L::uuid)', course_id, evaluation_id, group_id, 'First correction', '00000000-0000-4000-8000-000000000102') from qa_grade_race
 )) as t(revision integer);
 select extensions.dblink_send_query('b', (
-  select format('select revision from public.save_group_grade(%s,%s,%s,17,1,%L)', course_id, evaluation_id, group_id, 'Stale correction') from qa_grade_race
+  select format('select revision from public.save_group_grade(%s,%s,%s,17,1,%L,%L::uuid)', course_id, evaluation_id, group_id, 'Stale correction', '00000000-0000-4000-8000-000000000103') from qa_grade_race
 ));
 select pg_temp.expect_grade_wait();
 select extensions.dblink_exec('a', 'commit');
@@ -88,6 +88,7 @@ begin
   end if;
 end;
 $$;
+select * from extensions.dblink_get_result('b', false) as t(revision integer);
 -- Revoke the role while a replay is blocked on the evaluation row.
 select extensions.dblink_exec('a', 'reset role; begin');
 select * from extensions.dblink('a', (

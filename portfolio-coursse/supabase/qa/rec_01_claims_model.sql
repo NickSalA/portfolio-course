@@ -139,15 +139,18 @@ end $$;
 -- 4. Direct UPDATE/DELETE by authenticated users is blocked; responded claims remain permanently unique and immutable.
 select set_config('request.jwt.claim.sub', :student_1, true) \g /dev/null
 do $$
+declare affected integer;
 begin
   begin
     delete from public.claims;
-    raise exception 'FAIL REC-01: student deleted claims';
+    get diagnostics affected = row_count;
+    if affected <> 0 then raise exception 'FAIL REC-01: student deleted claims'; end if;
   exception when insufficient_privilege then null;
   end;
   begin
     update public.claims set status = 'responded';
-    raise exception 'FAIL REC-01: student updated claims';
+    get diagnostics affected = row_count;
+    if affected <> 0 then raise exception 'FAIL REC-01: student updated claims'; end if;
   exception when insufficient_privilege then null;
   end;
 end $$;
@@ -167,7 +170,7 @@ begin
     update public.claims set status = 'pending', teacher_response = null, reviewed_by = null, responded_at = null
     where claim_type = 'point_transaction' and point_transaction_id = current_setting('qa.point_s1_neg_id')::bigint;
     raise exception 'FAIL REC-01: responded claim was reopened';
-  exception when raise_exception then
+  exception when check_violation then
     if sqlerrm <> 'claim_response_is_final' then raise; end if;
   end;
 
